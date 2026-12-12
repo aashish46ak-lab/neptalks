@@ -62,6 +62,8 @@ let lastTypingSent = 0;
 let typingStopTimer = null;
 const speakingPlayers = new Set();
 const peers = new Map();
+let spotlightPlayerId = null;
+let spotlightEnteredFullscreen = false;
 
 const call = {
   joined: false,
@@ -1003,7 +1005,10 @@ function audioConstraints() {
   };
 }
 function videoConstraints() {
-  return { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15 } };
+  const portrait = window.matchMedia && window.matchMedia('(orientation: portrait)').matches;
+  return portrait
+    ? { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 640 }, frameRate: { ideal: 20 } }
+    : { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 20 } };
 }
 function refreshLocalStreams() {
   call.audioStream = call.audioTrack ? new MediaStream([call.audioTrack]) : null;
@@ -1393,6 +1398,8 @@ function closePeer(remoteId) {
 }
 function leaveVoice() {
   const wasJoined = call.joined;
+  spotlightPlayerId = null;
+  if (getFullscreenElement()) exitCallFullscreen();
   if (wasJoined) socket.emit('voiceLeave');
   stopSpeakingDetection();
   cleanupPeers();
@@ -1470,6 +1477,85 @@ socket.on('voiceSignal', async ({ from, data }) => {
   }
 });
 
+function getFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+function updateFullscreenButton() {
+  const btn = $('fullscreenCallBtn');
+  const panel = $('voicePanel');
+  if (!btn || !panel) return;
+  const active = Boolean(getFullscreenElement());
+  panel.classList.toggle('is-fullscreen', active);
+  btn.classList.toggle('active', active);
+  btn.setAttribute('aria-pressed', String(active));
+  btn.textContent = active ? '⛶ Exit' : '⛶ Fullscreen';
+  if (!active) spotlightEnteredFullscreen = false;
+}
+async function requestCallFullscreen(fromSpotlight = false) {
+  const panel = $('voicePanel');
+  if (!panel || getFullscreenElement()) return true;
+  const request = panel.requestFullscreen || panel.webkitRequestFullscreen;
+  if (!request) {
+    if (fromSpotlight) showToast('Fullscreen yee browser ma supported chaina — zoom mode on bhayo.', true);
+    else showToast('Fullscreen yee browser ma supported chaina.', true);
+    return false;
+  }
+  try {
+    await request.call(panel);
+    spotlightEnteredFullscreen = fromSpotlight;
+    updateFullscreenButton();
+    return true;
+  } catch (error) {
+    console.warn('Fullscreen failed', error);
+    if (fromSpotlight) showToast('Fullscreen kholna sakiena — zoom mode on bhayo.', true);
+    updateFullscreenButton();
+    return false;
+  }
+}
+async function exitCallFullscreen() {
+  const exit = document.exitFullscreen || document.webkitExitFullscreen;
+  if (getFullscreenElement() && exit) {
+    try { await exit.call(document); } catch {}
+  }
+  updateFullscreenButton();
+}
+async function toggleCallFullscreen() {
+  if (getFullscreenElement()) await exitCallFullscreen();
+  else {
+    spotlightEnteredFullscreen = false;
+    await requestCallFullscreen(false);
+  }
+}
+document.addEventListener('fullscreenchange', updateFullscreenButton);
+document.addEventListener('webkitfullscreenchange', updateFullscreenButton);
+function clearSpotlight(exitFullscreenToo = true) {
+  const wasSpotlight = spotlightPlayerId;
+  spotlightPlayerId = null;
+  syncVoiceTiles();
+  if (exitFullscreenToo && spotlightEnteredFullscreen) exitCallFullscreen();
+  return wasSpotlight;
+}
+async function toggleSpotlight(playerId) {
+  if (spotlightPlayerId === playerId) {
+    clearSpotlight(true);
+    return;
+  }
+  spotlightPlayerId = playerId;
+  syncVoiceTiles();
+  const member = memberById(playerId);
+  const hasVideo = Boolean(member && (member.cameraOn || member.screenSharing));
+  if (hasVideo && !getFullscreenElement()) await requestCallFullscreen(true);
+}
+$('fullscreenCallBtn')?.addEventListener('click', toggleCallFullscreen);
+$('closeSpotlightBtn')?.addEventListener('click', () => clearSpotlight(true));
+$('callStage')?.addEventListener('click', (event) => {
+  if (event.target.closest('#closeSpotlightBtn')) return;
+  if (event.target === $('callStage') && spotlightPlayerId) clearSpotlight(true);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && spotlightPlayerId && !getFullscreenElement()) clearSpotlight(false);
+});
+
 function syncVoiceTiles() {
   const grid = $('videoGrid');
   if (!grid) return;
@@ -1481,16 +1567,33 @@ function syncVoiceTiles() {
   $('voicePanelCount').textContent = `${desired.length} in call`;
   $('voiceEmptyState').classList.toggle('hidden', desired.length > 0);
   const desiredIds = new Set(desired.map((m) => m.id));
-  grid.querySelectorAll('[data-voice-tile]').forEach((tile) => {
+  if (spotlightPlayerId && !desiredIds.has(spotlightPlayerId)) spotlightPlayerId = null;
+  const stageWrap = $('callStageWrap');
+  const stage = $('callStage');
+  grid.classList.toggle('spotlight-active', Boolean(spotlightPlayerId));
+  if (stageWrap) stageWrap.classList.toggle('hidden', !spotlightPlayerId);
+  document.querySelectorAll('#voicePanel [data-voice-tile]').forEach((tile) => {
     if (!desiredIds.has(tile.dataset.voiceTile)) tile.remove();
   });
+  const tileById = new Map();
   desired.forEach((member) => {
-    let tile = grid.querySelector(`[data-voice-tile="${CSS.escape(member.id)}"]`);
+    let tile = document.querySelector(`#voicePanel [data-voice-tile="${CSS.escape(member.id)}"]`);
     if (!tile) {
       tile = document.createElement('div');
       tile.className = 'video-tile';
       tile.dataset.voiceTile = member.id;
       tile.dataset.speakingFor = member.id;
+      tile.setAttribute('role', 'button');
+      tile.tabIndex = 0;
+      tile.title = 'Click to zoom fullscreen';
+      tile.setAttribute('aria-label', `Zoom ${member.displayName}`);
+      tile.addEventListener('click', () => toggleSpotlight(member.id));
+      tile.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          toggleSpotlight(member.id);
+        }
+      });
       tile.innerHTML = `
         <video autoplay playsinline muted></video>
         <div class="avatar-stage"><div class="big-person-avatar"></div><div class="voice-wave"><i></i><i></i><i></i><i></i><i></i></div></div>
@@ -1501,6 +1604,7 @@ function syncVoiceTiles() {
         <div class="tile-label"></div>`;
       grid.appendChild(tile);
     }
+    tileById.set(member.id, tile);
     const isSelf = member.id === myId;
     tile.classList.toggle('local-tile', isSelf);
     const speaking = speakingPlayers.has(member.id) || member.speaking;
@@ -1529,6 +1633,9 @@ function syncVoiceTiles() {
     const video = tile.querySelector('video');
     if (stream && video.srcObject !== stream) video.srcObject = stream;
     const hasVideo = Boolean(stream && stream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted));
+    tile.classList.toggle('has-video', hasVideo || Boolean(member.cameraOn || member.screenSharing));
+    tile.classList.toggle('is-spotlight', spotlightPlayerId === member.id);
+    tile.title = spotlightPlayerId === member.id ? 'Click to go back to grid' : 'Click to zoom fullscreen';
     video.style.display = hasVideo ? 'block' : 'none';
     avatarStage.style.display = hasVideo ? 'none' : 'flex';
     video.classList.toggle('screen-video', Boolean(member.screenSharing));
@@ -1536,6 +1643,23 @@ function syncVoiceTiles() {
     tile.querySelector('.video-placeholder').style.display = member.screenSharing && !hasVideo ? 'grid' : 'none';
     if (hasVideo) video.play().catch(() => {});
   });
+  if (stage) {
+    if (spotlightPlayerId && tileById.has(spotlightPlayerId)) {
+      const stageTile = tileById.get(spotlightPlayerId);
+      if (stageTile.parentElement !== stage) stage.appendChild(stageTile);
+      desired.forEach((member) => {
+        if (member.id === spotlightPlayerId) return;
+        const tile = tileById.get(member.id);
+        if (tile && tile.parentElement !== grid) grid.appendChild(tile);
+      });
+    } else {
+      desired.forEach((member) => {
+        const tile = tileById.get(member.id);
+        if (tile && tile.parentElement !== grid) grid.appendChild(tile);
+        else if (tile) grid.appendChild(tile);
+      });
+    }
+  }
 }
 function updateCallControls() {
   const channelName = voiceChannelById(call.channelId || activeVoiceChannelId)?.name || 'voice';
@@ -1565,6 +1689,9 @@ function updateCallControls() {
   handBtn.classList.toggle('active', call.handRaised);
   handBtn.setAttribute('aria-pressed', String(call.handRaised));
 
+  const leaveCallBtn = $('leaveCallBtn');
+  if (leaveCallBtn) leaveCallBtn.disabled = !call.joined;
+
   $('dockMuteBtn').textContent = call.muted ? '🔊 Unmute' : '🎙 Mute';
   $('dockMuteBtn').disabled = !call.joined;
   $('dockMuteBtn').classList.toggle('active', call.muted);
@@ -1585,6 +1712,10 @@ $('dockCameraBtn').addEventListener('click', toggleCamera);
 $('shareBtn').addEventListener('click', toggleScreenShare);
 $('dockShareBtn').addEventListener('click', toggleScreenShare);
 $('handBtn').addEventListener('click', toggleHand);
+$('leaveCallBtn')?.addEventListener('click', async () => {
+  await exitCallFullscreen();
+  leaveVoice();
+});
 $('dockLeaveBtn').addEventListener('click', leaveVoice);
 
 /* ---------- Render room ---------- */

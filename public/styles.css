@@ -198,8 +198,47 @@ button { cursor: pointer; }
 .panel-head h2 { margin: 0; font-size: .92rem; letter-spacing: .025em; }
 .panel-head span { color: var(--muted); font-size: .82rem; font-weight: 800; }
 
+.panel-head-actions { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; }
+.fullscreen-btn {
+  border: 1px solid var(--border); background: rgba(14,165,233,.14); color: #E0F2FE;
+  border-radius: 999px; padding: 8px 12px; font-weight: 900; font-size: .82rem; white-space: nowrap;
+}
+.fullscreen-btn:hover { background: rgba(14,165,233,.28); border-color: var(--sky); }
+.fullscreen-btn.active { background: var(--sky); color: #fff; border-color: var(--sky); }
+
 /* Voice panel */
 .voice-panel { overflow: hidden; }
+.voice-panel:fullscreen, .voice-panel.is-fullscreen {
+  background: linear-gradient(180deg, #0A1B33, #071426);
+  border-radius: 0; overflow-y: auto; display: flex; flex-direction: column;
+}
+.voice-panel:fullscreen .panel-head, .voice-panel.is-fullscreen .panel-head { flex: 0 0 auto; }
+.voice-panel:fullscreen .video-grid:not(.spotlight-active), .voice-panel.is-fullscreen .video-grid:not(.spotlight-active) {
+  flex: 1; align-content: center; grid-template-columns: repeat(auto-fit, minmax(280px, 430px)); justify-content: center;
+}
+.voice-panel:fullscreen .call-controls, .voice-panel.is-fullscreen .call-controls {
+  position: sticky; bottom: 0; z-index: 10; margin-top: auto;
+  background: rgba(7,20,38,.92); backdrop-filter: blur(12px);
+}
+.call-stage-wrap { position: relative; margin: 4px 18px 0; }
+.call-stage .video-tile {
+  width: 100%; aspect-ratio: 16 / 9; max-height: 62vh; min-height: 220px; margin: 0 auto;
+}
+.voice-panel:fullscreen .call-stage .video-tile, .voice-panel.is-fullscreen .call-stage .video-tile { max-height: none; min-height: min(62vh, 560px); }
+.spotlight-back-btn {
+  position: absolute; top: 12px; left: 12px; z-index: 6;
+  border: 1px solid rgba(255,255,255,.28); background: rgba(2,6,23,.82); color: #fff;
+  border-radius: 999px; padding: 8px 12px; font-weight: 900;
+}
+.spotlight-hint {
+  position: absolute; right: 12px; bottom: 12px; z-index: 6; pointer-events: none;
+  padding: 6px 10px; border-radius: 999px; background: rgba(2,6,23,.72); color: #BAE6FD;
+  font-size: .72rem; font-weight: 800;
+}
+.video-grid.spotlight-active {
+  display: flex; overflow-x: auto; padding-top: 12px; scroll-snap-type: x mandatory;
+}
+.video-grid.spotlight-active .video-tile { flex: 0 0 190px; scroll-snap-align: start; }
 .video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 12px; padding: 8px 18px 14px; }
 .video-grid:empty { display: none; }
 .video-tile {
@@ -210,6 +249,9 @@ button { cursor: pointer; }
 .video-tile video { width: 100%; height: 100%; display: block; object-fit: cover; background: #020617; }
 .video-tile video.screen-video { object-fit: contain; background: #020617; }
 .video-tile.local-tile video.camera-video { transform: scaleX(-1); }
+.video-tile.has-video { cursor: zoom-in; }
+.video-tile.is-spotlight { cursor: zoom-out; border-color: var(--sky-2); box-shadow: 0 0 0 3px rgba(56,189,248,.22), 0 18px 44px rgba(0,0,0,.35); }
+.video-tile:focus-visible { outline: 3px solid var(--sky-2); outline-offset: 2px; }
 .avatar-stage {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 13px;
   background: radial-gradient(circle at center, rgba(14,165,233,.16), rgba(3,10,24,.92) 68%);
@@ -257,6 +299,8 @@ button { cursor: pointer; }
 .control-btn:hover:not(:disabled) { background: rgba(255,255,255,.11); }
 .control-btn.active { background: var(--sky); border-color: var(--sky); color: #fff; }
 .control-btn:disabled { opacity: .42; cursor: not-allowed; }
+.control-btn.leave-call { background: #DC2626; border-color: #F87171; color: #fff; }
+.control-btn.leave-call:hover:not(:disabled) { background: #EF4444; }
 
 /* Chat panel */
 .chat-panel { display: flex; flex-direction: column; min-height: 430px; overflow: hidden; }
@@ -417,8 +461,13 @@ button { cursor: pointer; }
   .hero-actions .btn { min-width: 0; flex: 1; }
   .metrics { gap: 9px; }
   .metric { padding: 12px 13px; }
-  .video-grid { grid-template-columns: 1fr 1fr; padding-inline: 12px; }
-  .video-tile { min-height: 104px; }
+  .video-grid { grid-template-columns: 1fr; padding-inline: 12px; }
+  .video-tile { aspect-ratio: 4 / 5; min-height: 0; max-height: 62vh; }
+  .video-grid.spotlight-active .video-tile { flex-basis: 138px; aspect-ratio: 4 / 5; }
+  .call-stage-wrap { margin-inline: 12px; }
+  .call-stage .video-tile { aspect-ratio: 3 / 4; max-height: 70vh; }
+  .call-controls { display: grid; grid-template-columns: repeat(3, 1fr); padding: 12px; }
+  .control-btn { min-height: 46px; padding-inline: 9px; }
   .panel-head { padding-inline: 13px; }
   .messages-box { padding-inline: 13px; }
   .composer { padding-inline: 12px; grid-template-columns: auto 1fr auto; }
@@ -426,6 +475,17 @@ button { cursor: pointer; }
   .emoji-picker { right: 12px; bottom: 128px; grid-template-columns: repeat(6, 1fr); }
   .audio-dock { grid-template-columns: repeat(4, 1fr); }
   .profile-actions { flex-direction: column-reverse; }
+}
+@media (orientation: portrait) and (max-width: 900px) {
+  .voice-panel .video-grid:not(.spotlight-active) { grid-template-columns: 1fr; }
+  .voice-panel .video-tile { aspect-ratio: 4 / 5; max-height: 64vh; }
+  .voice-panel .video-grid.spotlight-active { display: flex; }
+  .voice-panel .video-grid.spotlight-active .video-tile { flex-basis: 150px; aspect-ratio: 4 / 5; }
+  .voice-panel .call-stage .video-tile { aspect-ratio: 3 / 4; max-height: 72vh; }
+  .voice-panel:fullscreen .video-grid:not(.spotlight-active), .voice-panel.is-fullscreen .video-grid:not(.spotlight-active) { grid-template-columns: 1fr; }
+  .voice-panel:fullscreen .video-tile, .voice-panel.is-fullscreen .video-tile { aspect-ratio: auto; min-height: 48vh; }
+  .voice-panel:fullscreen .call-stage .video-tile, .voice-panel.is-fullscreen .call-stage .video-tile { aspect-ratio: 3 / 4; min-height: 0; max-height: 72vh; }
+  .voice-panel:fullscreen .call-controls, .voice-panel.is-fullscreen .call-controls { grid-template-columns: repeat(3, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

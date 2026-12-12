@@ -102,7 +102,15 @@
         <section id="voicePanel" class="glass-card voice-panel" aria-label="Active voice call">
           <div class="panel-head">
             <h2>ACTIVE VOICE CALL — <span id="activeVoiceName">Main Lounge</span> 🔊</h2>
-            <span id="voicePanelCount">0 in call</span>
+            <div class="panel-head-actions">
+              <span id="voicePanelCount">0 in call</span>
+              <button id="fullscreenCallBtn" class="fullscreen-btn" type="button" aria-pressed="false" title="Call section fullscreen toggle">⛶ Fullscreen</button>
+            </div>
+          </div>
+          <div id="callStageWrap" class="call-stage-wrap hidden">
+            <div id="callStage" class="call-stage"></div>
+            <button id="closeSpotlightBtn" class="spotlight-back-btn" type="button">← Back to grid</button>
+            <div class="spotlight-hint">Click the big video again to go back</div>
           </div>
           <div id="videoGrid" class="video-grid"></div>
           <div id="voiceEmptyState" class="voice-empty">
@@ -115,6 +123,7 @@
             <button id="cameraBtn" class="control-btn" type="button">🎥 Camera Off</button>
             <button id="shareBtn" class="control-btn" type="button">🖥 Share Screen</button>
             <button id="handBtn" class="control-btn" type="button" aria-pressed="false">✋ Raise Hand</button>
+            <button id="leaveCallBtn" class="control-btn leave-call" type="button" disabled>📞 Leave Call</button>
           </div>
         </section>
 
