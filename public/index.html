@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#09111E" />
+  <title>NEPTALKS — Talk & Chat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <header class="topnav">
+    <a class="brand" href="#top" data-nav="home" aria-label="NEPTALKS home">
+      <span class="brand-mic" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>
+      </span>
+      <span>NEPTALKS</span>
+    </a>
+
+    <nav class="pill-tabs" aria-label="Main">
+      <button type="button" class="pill-tab active" data-nav="home">Home</button>
+      <button type="button" class="pill-tab" data-nav="rooms">Rooms</button>
+      <button type="button" class="pill-tab" data-nav="voice">Voice</button>
+      <button type="button" class="pill-tab" data-nav="files">Files</button>
+      <button type="button" class="pill-tab" data-nav="rules">Rules</button>
+    </nav>
+
+    <div class="auth-actions">
+      <button id="googleSignInBtn" class="auth-btn" type="button"><span class="google-g" aria-hidden="true">G</span><span id="googleLabel">Sign in with Google</span></button>
+      <button id="githubSignInBtn" class="auth-btn" type="button">
+        <svg class="github-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+        <span id="githubLabel">Sign in with GitHub</span>
+      </button>
+      <button id="profileBtn" class="auth-btn profile-pill" type="button"><span id="profileBtnAvatar" class="mini-avatar">👤</span><span id="profileBtnLabel">My Profile</span></button>
+    </div>
+  </header>
+
+  <main id="top" class="page-shell">
+    <section class="hero" id="homeSection">
+      <div class="hero-badge">Create or Join Text &amp; Voice Rooms instantly</div>
+      <h1>TALK &amp; CHAT @ NEPTALKS</h1>
+      <p>Share the link below to invite anyone to text, voice-call, or screen share.</p>
+
+      <button id="inviteBoxBtn" class="invite-box" type="button" aria-label="Copy room invite link">
+        <span>ROOM INVITE LINK</span>
+        <strong id="inviteLinkText">neptalks.cloudflare/r/dev</strong>
+        <span>CLICK TO COPY</span>
+      </button>
+
+      <div class="hero-actions">
+        <button id="copyInviteBtn" class="btn white" type="button">Copy Invite Link <span aria-hidden="true">🔗</span></button>
+        <button id="joinVoiceRoomBtn" class="btn sky" type="button">Join Voice Room <span aria-hidden="true">🔊</span></button>
+      </div>
+    </section>
+
+    <section class="metrics" aria-label="Live room stats">
+      <article class="glass-card metric"><small>ONLINE NOW</small><strong id="onlineCount">1 Member</strong></article>
+      <article class="glass-card metric"><small>IN VOICE</small><strong id="inVoiceCount">0 Active</strong></article>
+      <article class="glass-card metric"><small>STATUS</small><strong id="roomStatusText">Live Room</strong></article>
+      <article class="glass-card metric"><small>ACCESS</small><strong>Anyone with Link</strong></article>
+    </section>
+
+    <section class="workspace">
+      <aside id="channelsPanel" class="glass-card channels-panel" aria-label="Rooms and channels">
+        <div class="channels-title">ROOMS &amp; CHANNELS</div>
+
+        <div class="channel-group-head">
+          <span>💬 TEXT CHANNELS</span>
+          <button id="addTextChannelBtn" class="mini-add" type="button">+ Add</button>
+        </div>
+        <form id="addTextChannelForm" class="inline-add-form hidden">
+          <input id="newTextChannelInput" maxlength="32" placeholder="dev-links" autocomplete="off" />
+          <button class="btn sky small" type="submit">Add</button>
+          <button id="cancelTextChannelBtn" class="btn ghost small" type="button">Cancel</button>
+        </form>
+        <div id="textChannelList" class="channel-list"></div>
+
+        <div class="channel-group-head voice-head">
+          <span>🔊 VOICE CHANNELS</span>
+          <button id="addVoiceChannelBtn" class="mini-add" type="button">+ Add</button>
+        </div>
+        <form id="addVoiceChannelForm" class="inline-add-form hidden">
+          <input id="newVoiceChannelInput" maxlength="40" placeholder="Focus Room" autocomplete="off" />
+          <button class="btn sky small" type="submit">Add</button>
+          <button id="cancelVoiceChannelBtn" class="btn ghost small" type="button">Cancel</button>
+        </form>
+        <div id="voiceChannelList" class="channel-list"></div>
+
+        <div class="audio-dock" aria-label="Quick audio controls">
+          <button id="dockMuteBtn" class="dock-btn" type="button">🎙 Mute</button>
+          <button id="dockCameraBtn" class="dock-btn" type="button">🎥 Camera</button>
+          <button id="dockShareBtn" class="dock-btn" type="button">🖥 Share</button>
+          <button id="dockLeaveBtn" class="dock-btn leave" type="button">📞 Leave</button>
+        </div>
+      </aside>
+
+      <div class="workspace-main">
+        <section id="voicePanel" class="glass-card voice-panel" aria-label="Active voice call">
+          <div class="panel-head">
+            <h2>ACTIVE VOICE CALL — <span id="activeVoiceName">Main Lounge</span> 🔊</h2>
+            <span id="voicePanelCount">0 in call</span>
+          </div>
+          <div id="videoGrid" class="video-grid"></div>
+          <div id="voiceEmptyState" class="voice-empty">
+            <strong>No one is in voice yet</strong>
+            <span>Click <b>Join Voice Room</b>, or click a voice channel on the left to start talking.</span>
+          </div>
+          <div class="call-controls">
+            <button id="noiseToggleBtn" class="control-btn" type="button" aria-pressed="false">🔊 Noise Filter</button>
+            <button id="muteBtn" class="control-btn" type="button" disabled>🎙 Mute</button>
+            <button id="cameraBtn" class="control-btn" type="button">🎥 Camera Off</button>
+            <button id="shareBtn" class="control-btn" type="button">🖥 Share Screen</button>
+            <button id="handBtn" class="control-btn" type="button" aria-pressed="false">✋ Raise Hand</button>
+          </div>
+        </section>
+
+        <section id="chatPanel" class="glass-card chat-panel" aria-label="Text chat">
+          <div class="panel-head chat-head">
+            <h2>💬 TEXT CHAT — <span id="activeTextName">#general-chat</span></h2>
+            <span id="chatMemberCount">1 online</span>
+          </div>
+          <div id="messagesBox" class="messages-box" aria-live="polite"></div>
+          <div id="typingIndicator" class="typing-indicator"></div>
+          <div id="attachmentPreview" class="attachment-preview hidden">
+            <span id="attachmentPreviewText"></span>
+            <button id="removeAttachmentBtn" class="mini-add" type="button">Remove</button>
+          </div>
+          <form id="composerForm" class="composer">
+            <label class="icon-action" for="fileInput" title="Attach file or image">📎</label>
+            <input id="fileInput" class="sr-only" type="file" />
+            <input id="messageInput" maxlength="2000" placeholder="Type a message..." autocomplete="off" />
+            <button id="emojiPickerBtn" class="icon-action" type="button" title="Emoji">☺</button>
+            <button class="btn sky" type="submit">Send</button>
+            <div id="emojiPicker" class="emoji-picker hidden" aria-label="Emoji picker"></div>
+          </form>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <!-- Profile modal -->
+  <div id="profileModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="profileTitle">My Profile</h2>
+          <p id="profileProviderBadge" class="muted">Guest session</p>
+        </div>
+        <button id="closeProfileBtn" class="icon-close" type="button" aria-label="Close profile">×</button>
+      </div>
+      <form id="profileForm" class="profile-form">
+        <div class="profile-preview-row">
+          <div id="profileAvatarPreview" class="big-avatar">😀</div>
+          <div class="profile-preview-text">
+            <strong id="profilePreviewName">Guest</strong>
+            <span id="profilePreviewStatus">Online</span>
+            <label class="btn ghost small upload-btn">Upload avatar<input id="avatarUploadInput" type="file" accept="image/*" class="sr-only" /></label>
+          </div>
+        </div>
+        <label>Display name<input id="profileNameInput" maxlength="32" autocomplete="nickname" /></label>
+        <div>
+          <span class="field-label">Avatar</span>
+          <div id="avatarEmojiChoices" class="avatar-choices"></div>
+        </div>
+        <div>
+          <span class="field-label">Avatar color</span>
+          <div id="avatarColorChoices" class="avatar-choices"></div>
+        </div>
+        <label>Custom status<input id="profileStatusInput" maxlength="40" placeholder="Coding, In Voice, AFK..." /></label>
+        <div id="statusPresetChips" class="status-chips"></div>
+        <label>Microphone<select id="micDeviceSelect"></select></label>
+        <label>Speaker<select id="speakerDeviceSelect"></select></label>
+        <button id="refreshDevicesBtn" class="btn ghost" type="button">Refresh devices</button>
+        <p class="hint">Device labels appear after mic permission is granted. Demo sign-in updates this local profile; real Google/GitHub OAuth needs OAuth client credentials.</p>
+        <div class="profile-actions">
+          <button id="signOutBtn" class="btn ghost" type="button">Sign out</button>
+          <button class="btn sky" type="submit">Save Profile</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Files modal -->
+  <div id="filesModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="filesTitle">
+    <div class="modal-card wide-modal">
+      <div class="modal-head">
+        <div><h2 id="filesTitle">Room Files</h2><p class="muted">Images and files shared in this room session.</p></div>
+        <button id="closeFilesBtn" class="icon-close" type="button" aria-label="Close files">×</button>
+      </div>
+      <div id="filesList" class="files-list"></div>
+    </div>
+  </div>
+
+  <!-- Rules modal -->
+  <div id="rulesModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div><h2 id="rulesTitle">Room Rules</h2><p class="muted">Simple rules for a good NEPTALKS call.</p></div>
+        <button id="closeRulesBtn" class="icon-close" type="button" aria-label="Close rules">×</button>
+      </div>
+      <ol class="rules-list">
+        <li>Be respectful in text and voice channels.</li>
+        <li>Do not spam messages, files, or voice channels.</li>
+        <li>Mute your mic when you are not speaking.</li>
+        <li>Only share your screen when others in the channel want to see it.</li>
+        <li>Raise your hand before interrupting a speaker.</li>
+        <li>Anyone with the invite link can join this room — only share it with people you trust.</li>
+      </ol>
+    </div>
+  </div>
+
+  <div id="remoteAudioBox" class="hidden-audio" aria-hidden="true"></div>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

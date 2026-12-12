@@ -1,0 +1,16 @@
+{
+  "name": "neptalks",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NEPTALKS — virtual text, voice, camera and screen-share rooms.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test-simulation.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5",
+    "socket.io-client": "^4.7.5"
+  }
+}
