@@ -6,7 +6,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test-simulation.js"
+    "test": "node test-simulation.js",
+    "test:google": "node test-google-auth.js"
   },
   "dependencies": {
     "express": "^4.19.2",

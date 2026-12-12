@@ -142,6 +142,8 @@ function shortInviteText() {
 }
 
 /* ---------- Auth & profile ---------- */
+let googleConfigured = false;
+let googleUser = null;
 function renderAuth() {
   const googleBtn = $('googleSignInBtn');
   const githubBtn = $('githubSignInBtn');
@@ -161,6 +163,7 @@ function renderAuth() {
   }
   $('profileBtnLabel').textContent = profile.provider === 'Guest' ? 'My Profile' : profile.name;
   $('profileBtn').title = profile.provider === 'Guest' ? 'My Profile (Guest)' : `${profile.name} • ${profile.provider}`;
+  googleBtn.title = profile.provider === 'Google' && googleUser ? `Signed in as ${googleUser.email || googleUser.name}` : (googleConfigured ? 'Sign in with your real Google account' : 'Google login setup pending on server');
 }
 function emitProfile() {
   saveProfile();
@@ -177,29 +180,77 @@ function emitProfile() {
     });
   }
 }
-function signIn(provider) {
-  if (profile.provider === provider) {
-    showToast(`Already signed in with ${provider}.`);
+function signInGitHub() {
+  if (profile.provider === 'GitHub') {
+    showToast('Already signed in with GitHub.');
     openProfile();
     return;
   }
   const wasGuestName = !profile.name || profile.name.startsWith('Guest-');
-  if (provider === 'Google') {
-    profile.provider = 'Google';
-    if (wasGuestName) profile.name = 'Alex Morgan';
-    profile.avatarColor = '#0EA5E9';
-    if (!profile.avatarImage) profile.avatarEmoji = '😀';
-  } else if (provider === 'GitHub') {
-    profile.provider = 'GitHub';
-    if (wasGuestName) profile.name = 'Sam Carter';
-    profile.avatarColor = '#334155';
-    if (!profile.avatarImage) profile.avatarEmoji = '💻';
-  }
+  profile.provider = 'GitHub';
+  if (wasGuestName) profile.name = 'Sam Carter';
+  profile.avatarColor = '#334155';
+  if (!profile.avatarImage) profile.avatarEmoji = '💻';
   emitProfile();
-  showToast(`Signed in with ${provider} (demo profile).`);
+  showToast('Signed in with GitHub (demo profile).');
 }
-$('googleSignInBtn').addEventListener('click', () => signIn('Google'));
-$('githubSignInBtn').addEventListener('click', () => signIn('GitHub'));
+function startGoogleSignIn() {
+  if (profile.provider === 'Google' && googleUser) {
+    openProfile();
+    return;
+  }
+  if (!googleConfigured) {
+    showToast('Real Google login setup pending: server .env ma GOOGLE_CLIENT_ID ra GOOGLE_CLIENT_SECRET halna parcha.', true);
+    return;
+  }
+  window.location.href = `/auth/google?room=${encodeURIComponent(slug)}`;
+}
+function applyGoogleUser(user) {
+  if (!user) return;
+  googleUser = user;
+  profile.provider = 'Google';
+  if (user.name) profile.name = user.name;
+  if (user.picture) profile.avatarImage = user.picture;
+  if (!profile.avatarColor) profile.avatarColor = '#0EA5E9';
+  saveProfile();
+  renderAuth();
+}
+async function loadGoogleStatus() {
+  try {
+    const response = await fetch('/auth/google/status', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    const data = await response.json().catch(() => ({}));
+    googleConfigured = Boolean(data.configured);
+    if (data.user) {
+      applyGoogleUser(data.user);
+      if (joinedRoom) emitProfile();
+    } else if (profile.provider === 'Google') {
+      // Session expired/restarted, or an old demo Google profile: do not claim a real Google login.
+      profile.provider = 'Guest';
+      googleUser = null;
+      saveProfile();
+      renderAuth();
+      if (joinedRoom) emitProfile();
+    }
+  } catch {
+    googleConfigured = false;
+  }
+  renderAuth();
+}
+(function handleAuthQueryParams() {
+  const params = new URLSearchParams(window.location.search);
+  const auth = params.get('auth');
+  const authError = params.get('authError');
+  if (auth === 'google') showToast('Google login successful!');
+  if (authError) showToast(`Google login failed: ${authError}`, true);
+  if (auth || authError) {
+    params.delete('auth');
+    params.delete('authError');
+    const query = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
+  }
+})();
+$('googleSignInBtn').addEventListener('click', startGoogleSignIn);
+$('githubSignInBtn').addEventListener('click', signInGitHub);
 
 function openModal(id) { $(id).classList.remove('hidden'); }
 function closeModal(id) { $(id).classList.add('hidden'); }
@@ -272,7 +323,9 @@ function updateProfilePreview() {
   }
   $('profilePreviewName').textContent = name;
   $('profilePreviewStatus').textContent = status;
-  $('profileProviderBadge').textContent = draftProfile.provider === 'Guest' ? 'Guest session — sign in from the top-right anytime.' : `Signed in with ${draftProfile.provider} (demo profile)`;
+  $('profileProviderBadge').textContent = draftProfile.provider === 'Guest'
+    ? 'Guest session — sign in from the top-right anytime.'
+    : (draftProfile.provider === 'Google' ? `Signed in with Google${googleUser && googleUser.email ? ` • ${googleUser.email}` : ''}` : 'GitHub demo profile');
 }
 async function refreshDevices() {
   const micSelect = $('micDeviceSelect');
@@ -385,13 +438,18 @@ $('profileForm').addEventListener('submit', async (event) => {
     await replaceAudioTrack();
   }
 });
-$('signOutBtn').addEventListener('click', () => {
+$('signOutBtn').addEventListener('click', async () => {
+  const hadGoogleSession = profile.provider === 'Google' || Boolean(googleUser);
   profile.provider = 'Guest';
+  googleUser = null;
   if (profile.name === 'Alex Morgan' || profile.name === 'Sam Carter') {
     profile.name = `Guest-${Math.floor(1000 + Math.random() * 9000)}`;
   }
   profile.avatarImage = '';
   profile.avatarEmoji = '😀';
+  if (hadGoogleSession) {
+    try { await fetch('/auth/google/logout', { method: 'POST', credentials: 'same-origin' }); } catch {}
+  }
   emitProfile();
   closeModal('profileModal');
   showToast('Signed out. You are browsing as a guest.');
@@ -1561,3 +1619,4 @@ function renderState(forceMessages = false) {
 }
 renderAuth();
 updateCallControls();
+loadGoogleStatus();

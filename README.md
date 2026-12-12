@@ -1,11 +1,11 @@
 # NEPTALKS
 
-NEPTALKS is a sleek dark-navy virtual chat room for text, voice, camera and screen sharing. Open an invite link such as `/r/dev` — anyone with the link can join instantly as a guest, or sign in with a demo Google/GitHub profile.
+NEPTALKS is a sleek dark-navy virtual chat room for text, voice, camera and screen sharing. Open an invite link such as `/r/dev` — anyone with the link can join instantly as a guest, or sign in with a real Google account.
 
 ## Features
 
 - Shared room by short slug link (`/r/dev`, `/r/team-sync`, ...)
-- Google/GitHub instant demo sign-in state with provider badge
+- Real Google OAuth sign-in (authorization-code flow with signed session cookie + provider badge/avatar from Google); GitHub remains a demo profile button
 - Editable profile: display name, emoji/image avatar, avatar color, custom status, mic and speaker devices
 - Dynamically add text channels inside the active room
 - Dynamically add voice channels inside the active room
@@ -28,14 +28,30 @@ Open <http://localhost:3000/r/dev>.
 
 Voice, camera and screen sharing require a secure context (`localhost` or HTTPS).
 
+## Real Google login setup
+
+1. In Google Cloud Console, create/select a project and configure the OAuth consent screen.
+2. Create an **OAuth client ID (Web application)**.
+3. Add these Authorized JavaScript origins:
+   - `http://localhost:3002`
+   - your public HTTPS origin, for example `https://your-domain.example`
+4. Add this Authorized redirect URI for each origin:
+   - `http://localhost:3002/auth/google/callback`
+   - `https://your-domain.example/auth/google/callback`
+5. Copy `.env.example` to `.env` and set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and a long random `SESSION_SECRET`.
+6. Restart the server. The Google button then redirects to Google, the callback exchanges the code server-side, and NEPTALKS stores only a signed HttpOnly session cookie (name/email/avatar from Google userinfo).
+
+> The redirect URI must exactly match the public origin users open. Temporary tunnel hostnames change when the tunnel restarts, so use a stable domain for production Google login.
+
 ## Automated test
 
 ```bash
 SERVER_URL=http://localhost:3000 npm test
+npm run test:google
 ```
 
 ## Deploy
 
 Run `npm start` on a long-running Node host (Render, Railway, Fly.io, VPS, etc.) behind HTTPS. Rooms and messages are held in memory for the session, so restarting the server resets them.
 
-> Google/GitHub buttons currently use a realistic instant demo sign-in because no OAuth client credentials are configured. To enable real OAuth, add a backend OAuth callback flow with Google/GitHub client ID/secret and replace `signIn()` in `public/app.js`.
+> If `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are not set in `.env`, `/auth/google/status` reports `configured: false` and the Google button shows a setup-pending toast instead of pretending to sign in.

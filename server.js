@@ -2,9 +2,30 @@ const express = require('express');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const { Server } = require('socket.io');
 
+// Minimal .env loader (KEY=value lines). Real environment variables take precedence.
+(function loadDotEnv() {
+  try {
+    const envPath = path.join(__dirname, '.env');
+    if (!fs.existsSync(envPath)) return;
+    fs.readFileSync(envPath, 'utf8').split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) return;
+      const key = trimmed.slice(0, eq).trim();
+      let value = trimmed.slice(eq + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+      if (key && process.env[key] === undefined) process.env[key] = value;
+    });
+  } catch {}
+})();
+
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: true },
@@ -13,6 +34,14 @@ const io = new Server(server, {
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
+const GOOGLE_AUTH_URL = process.env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN_URL = process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
+const GOOGLE_USERINFO_URL = process.env.GOOGLE_USERINFO_URL || 'https://openidconnect.googleapis.com/v1/userinfo';
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_COOKIE = 'neptalks_session';
+const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_MEMBERS = 30;
 const MAX_TEXT_CHANNELS = 30;
 const MAX_VOICE_CHANNELS = 20;
@@ -48,6 +77,9 @@ function cleanEmoji(value, fallback = '😀') {
 }
 function cleanAvatarImage(value) {
   if (typeof value !== 'string') return '';
+  if (/^https:\/\/[a-z0-9-]+\.googleusercontent\.com\/[^\s"'<>]+$/i.test(value)) {
+    return value.length <= 2048 ? value : '';
+  }
   if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$/i.test(value)) return '';
   return value.length <= 1200000 ? value : '';
 }
@@ -57,6 +89,106 @@ function cleanProvider(value) {
 function cleanStatus(value) {
   const status = cleanText(value, 40);
   return status || 'Online';
+}
+function googleConfigured() {
+  return Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET);
+}
+function base64UrlEncode(input) {
+  return Buffer.from(input).toString('base64url');
+}
+function signPayload(payload) {
+  const body = base64UrlEncode(JSON.stringify(payload));
+  const signature = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  return `${body}.${signature}`;
+}
+function verifySignedPayload(token) {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const [body, signature] = token.split('.');
+  if (!body || !signature) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  const actualBuf = Buffer.from(signature);
+  const expectedBuf = Buffer.from(expected);
+  if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (payload.exp && Date.now() > payload.exp) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+function parseCookies(req) {
+  const header = req.headers.cookie || '';
+  const cookies = {};
+  header.split(';').forEach((part) => {
+    const index = part.indexOf('=');
+    if (index <= 0) return;
+    const key = part.slice(0, index).trim();
+    const value = part.slice(index + 1).trim();
+    try { cookies[key] = decodeURIComponent(value); } catch { cookies[key] = value; }
+  });
+  return cookies;
+}
+function isHttpsRequest(req) {
+  const forwarded = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  return forwarded === 'https' || Boolean(req.secure);
+}
+function requestBaseUrl(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`).split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+function getSessionUser(req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  const payload = verifySignedPayload(token);
+  if (!payload || payload.provider !== 'Google' || !payload.sub) return null;
+  return {
+    id: payload.sub,
+    email: payload.email || '',
+    name: payload.name || '',
+    picture: payload.picture || '',
+    provider: 'Google',
+  };
+}
+function setSessionCookie(req, res, user) {
+  const now = Date.now();
+  const token = signPayload({
+    provider: 'Google',
+    sub: user.id,
+    email: user.email || '',
+    name: user.name || '',
+    picture: user.picture || '',
+    iat: now,
+    exp: now + SESSION_MAX_AGE_MS,
+  });
+  const parts = [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${Math.floor(SESSION_MAX_AGE_MS / 1000)}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (isHttpsRequest(req)) parts.push('Secure');
+  res.append('Set-Cookie', parts.join('; '));
+}
+function clearSessionCookie(req, res) {
+  const parts = [
+    `${SESSION_COOKIE}=`,
+    'Path=/',
+    'Max-Age=0',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  ];
+  if (isHttpsRequest(req)) parts.push('Secure');
+  res.append('Set-Cookie', parts.join('; '));
+}
+function makeOAuthState(roomSlug) {
+  return signPayload({
+    room: cleanSlug(roomSlug, 'dev'),
+    nonce: crypto.randomBytes(16).toString('hex'),
+    exp: Date.now() + 10 * 60 * 1000,
+  });
 }
 function makeId(prefix = '') {
   return `${prefix}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
@@ -265,8 +397,84 @@ function removeMemberFromRoom(socket) {
   if (member) addMessage(room, 'general-chat', guideAuthor(), `${member.displayName} left the room.`, null, true);
 }
 
+app.get('/auth/google/status', (req, res) => {
+  res.json({ configured: googleConfigured(), user: getSessionUser(req) });
+});
+app.get('/auth/google', (req, res) => {
+  if (!googleConfigured()) {
+    return res.status(503).json({
+      ok: false,
+      error: 'Google login is not configured on the server yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env, then restart NEPTALKS.',
+    });
+  }
+  const roomSlug = cleanSlug(req.query.room || 'dev', 'dev');
+  const state = makeOAuthState(roomSlug);
+  const redirectUri = `${requestBaseUrl(req)}/auth/google/callback`;
+  const params = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: 'openid email profile',
+    access_type: 'online',
+    prompt: 'select_account',
+    state,
+  });
+  res.redirect(`${GOOGLE_AUTH_URL}?${params.toString()}`);
+});
+app.get('/auth/google/callback', async (req, res) => {
+  const statePayload = verifySignedPayload(String(req.query.state || ''));
+  const roomSlug = cleanSlug((statePayload && statePayload.room) || req.query.room || 'dev', 'dev');
+  const fail = (code) => res.redirect(`/r/${roomSlug}?authError=${encodeURIComponent(code)}`);
+  if (!googleConfigured()) return fail('not_configured');
+  if (!statePayload) return fail('invalid_state');
+  if (req.query.error) return fail('google_denied');
+  const code = String(req.query.code || '');
+  if (!code) return fail('missing_code');
+  try {
+    const redirectUri = `${requestBaseUrl(req)}/auth/google/callback`;
+    const tokenResponse = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: GOOGLE_CLIENT_ID,
+        client_secret: GOOGLE_CLIENT_SECRET,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }),
+    });
+    const tokenData = await tokenResponse.json().catch(() => ({}));
+    if (!tokenResponse.ok || !tokenData.access_token) {
+      console.error('Google token exchange failed', tokenResponse.status, tokenData.error || '');
+      return fail('token_exchange_failed');
+    }
+    const userResponse = await fetch(GOOGLE_USERINFO_URL, {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    const info = await userResponse.json().catch(() => ({}));
+    if (!userResponse.ok || !info.sub) {
+      console.error('Google userinfo failed', userResponse.status);
+      return fail('userinfo_failed');
+    }
+    const user = {
+      id: String(info.sub),
+      email: String(info.email || ''),
+      name: cleanName(info.name || info.email || 'Google User'),
+      picture: cleanAvatarImage(info.picture || ''),
+    };
+    setSessionCookie(req, res, user);
+    res.redirect(`/r/${roomSlug}?auth=google`);
+  } catch (error) {
+    console.error('Google OAuth callback failed', error);
+    return fail('oauth_failed');
+  }
+});
+app.post('/auth/google/logout', (req, res) => {
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
 app.use(express.static(path.join(__dirname, 'public')));
-app.get('/api/health', (req, res) => res.json({ ok: true, app: 'NEPTALKS', rooms: rooms.size }));
+app.get('/api/health', (req, res) => res.json({ ok: true, app: 'NEPTALKS', rooms: rooms.size, googleConfigured: googleConfigured() }));
 app.get('/r/:slug', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/socket.io/') || req.path.startsWith('/api/')) return next();
