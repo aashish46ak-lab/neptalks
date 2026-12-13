@@ -16,6 +16,9 @@ NEPTALKS is a sleek dark-navy virtual chat room for text, voice, camera and scre
 - Screen sharing with `getDisplayMedia`
 - Noise-filter toggle (re-acquires the mic with noise suppression on/off), mute, raise hand
 - Live online / in-voice metric cards
+- **Direct messages + 1:1 calls**: click any online member to open a DM; 📞/📹 buttons place a private voice/video call with incoming-call popup + ringtone, ringback tone while calling, full-screen call screen, minimize to a draggable in-app PiP window, screen wake-lock during calls, and missed/ended calls logged in the thread with a **Call back** button
+- **Message actions**: ⋮ menu with Reply / Forward / Delete — or **Unsend** for your own messages; swipe any message right to reply, with the quoted original shown in the bubble
+- **Voice messages**: mic button records a voice note with a live pitch-varying waveform; bubbles show play/pause + animated waveform progress
 
 ## Run locally
 
@@ -48,6 +51,7 @@ Voice, camera and screen sharing require a secure context (`localhost` or HTTPS)
 ```bash
 SERVER_URL=http://localhost:3000 npm test
 npm run test:google
+npm run test:call-chat   # reply/forward/delete/voice/DM/call-signaling integration test
 ```
 
 ## Deploy

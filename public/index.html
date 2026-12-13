@@ -10,16 +10,20 @@
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
-<body>
+<body data-mobile-view="chat">
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <header class="topnav">
+    <button id="mobileMenuBtn" class="mobile-menu-btn" type="button" aria-label="Open channels" aria-controls="channelsPanel" aria-expanded="false">☰</button>
+
     <a class="brand" href="#top" data-nav="home" aria-label="NEPTALKS home">
       <span class="brand-mic" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>
       </span>
       <span>NEPTALKS</span>
     </a>
+
+    <span id="mobileChannelTitle" class="mobile-channel-title">#general-chat</span>
 
     <nav class="pill-tabs" aria-label="Main">
       <button type="button" class="pill-tab active" data-nav="home">Home</button>
@@ -38,6 +42,8 @@
       <button id="profileBtn" class="auth-btn profile-pill" type="button"><span id="profileBtnAvatar" class="mini-avatar">👤</span><span id="profileBtnLabel">My Profile</span></button>
     </div>
   </header>
+
+  <button id="drawerBackdrop" class="drawer-backdrop" type="button" aria-label="Close channels"></button>
 
   <main id="top" class="page-shell">
     <section class="hero" id="homeSection">
@@ -66,7 +72,23 @@
 
     <section class="workspace">
       <aside id="channelsPanel" class="glass-card channels-panel" aria-label="Rooms and channels">
-        <div class="channels-title">ROOMS &amp; CHANNELS</div>
+        <div class="channels-panel-head">
+          <div class="channels-title">ROOMS &amp; CHANNELS</div>
+          <button id="closeChannelsBtn" class="icon-close mobile-only-close" type="button" aria-label="Close channels">×</button>
+        </div>
+
+        <div class="mobile-drawer-actions">
+          <div class="mobile-drawer-row">
+            <button id="mobileCopyInviteBtn" class="btn sky small" type="button">🔗 Copy Invite Link</button>
+            <button id="mobileJoinVoiceBtn" class="btn white small" type="button">🔊 Join Voice</button>
+          </div>
+          <div class="mobile-drawer-row">
+            <button id="mobileFilesBtn" class="btn ghost small" type="button">📁 Files</button>
+            <button id="mobileRulesBtn" class="btn ghost small" type="button">📜 Rules</button>
+            <button id="mobileGoogleBtn" class="btn ghost small" type="button"><span class="google-g" aria-hidden="true">G</span> Google</button>
+            <button id="mobileGithubBtn" class="btn ghost small" type="button">GitHub</button>
+          </div>
+        </div>
 
         <div class="channel-group-head">
           <span>💬 TEXT CHANNELS</span>
@@ -89,6 +111,11 @@
           <button id="cancelVoiceChannelBtn" class="btn ghost small" type="button">Cancel</button>
         </form>
         <div id="voiceChannelList" class="channel-list"></div>
+
+        <div class="channel-group-head voice-head">
+          <span>👥 ONLINE — MESSAGE / CALL</span>
+        </div>
+        <div id="memberList" class="member-list"></div>
 
         <div class="audio-dock" aria-label="Quick audio controls">
           <button id="dockMuteBtn" class="dock-btn" type="button">🎙 Mute</button>
@@ -115,7 +142,7 @@
           <div id="videoGrid" class="video-grid"></div>
           <div id="voiceEmptyState" class="voice-empty">
             <strong>No one is in voice yet</strong>
-            <span>Click <b>Join Voice Room</b>, or click a voice channel on the left to start talking.</span>
+            <span>Tap <b>Join Voice Room</b>, or pick a voice channel from the channel list to start talking.</span>
           </div>
           <div class="call-controls">
             <button id="noiseToggleBtn" class="control-btn" type="button" aria-pressed="false">🔊 Noise Filter</button>
@@ -134,6 +161,10 @@
           </div>
           <div id="messagesBox" class="messages-box" aria-live="polite"></div>
           <div id="typingIndicator" class="typing-indicator"></div>
+          <div id="replyChip" class="reply-chip hidden">
+            <span id="replyChipText" class="reply-chip-text"></span>
+            <button id="replyChipCancel" class="mini-add" type="button">×</button>
+          </div>
           <div id="attachmentPreview" class="attachment-preview hidden">
             <span id="attachmentPreviewText"></span>
             <button id="removeAttachmentBtn" class="mini-add" type="button">Remove</button>
@@ -142,14 +173,38 @@
             <label class="icon-action" for="fileInput" title="Attach file or image">📎</label>
             <input id="fileInput" class="sr-only" type="file" />
             <input id="messageInput" maxlength="2000" placeholder="Type a message..." autocomplete="off" />
+            <button id="voiceNoteBtn" class="icon-action" type="button" title="Hold to record a voice message">🎙</button>
             <button id="emojiPickerBtn" class="icon-action" type="button" title="Emoji">☺</button>
             <button class="btn sky" type="submit">Send</button>
             <div id="emojiPicker" class="emoji-picker hidden" aria-label="Emoji picker"></div>
           </form>
+          <div id="recordBar" class="record-bar hidden">
+            <span class="record-dot"></span>
+            <span id="recordTime" class="record-time">0:00</span>
+            <span id="recordBars" class="record-bars"></span>
+            <button id="recordCancelBtn" class="record-btn cancel" type="button">✕</button>
+            <button id="recordSendBtn" class="record-btn send" type="button">➤</button>
+          </div>
         </section>
       </div>
     </section>
   </main>
+
+  <nav class="mobile-tabbar" aria-label="Mobile">
+    <button class="mobile-tab active" type="button" data-mobile-view="chat">
+      <span class="mobile-tab-icon" aria-hidden="true">💬</span><span>Chat</span>
+      <span id="mobileChatBadge" class="mobile-tab-badge hidden">0</span>
+    </button>
+    <button class="mobile-tab" type="button" data-mobile-view="voice">
+      <span class="mobile-tab-icon" aria-hidden="true">🎙</span><span>Voice</span>
+    </button>
+    <button class="mobile-tab" id="mobileChannelsTab" type="button">
+      <span class="mobile-tab-icon" aria-hidden="true">☰</span><span>Channels</span>
+    </button>
+    <button class="mobile-tab" id="mobileProfileTab" type="button">
+      <span class="mobile-tab-icon" aria-hidden="true">👤</span><span>Profile</span>
+    </button>
+  </nav>
 
   <!-- Profile modal -->
   <div id="profileModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
@@ -220,6 +275,99 @@
         <li>Anyone with the invite link can join this room — only share it with people you trust.</li>
       </ol>
     </div>
+  </div>
+
+  <!-- DM panel -->
+  <aside id="dmPanel" class="dm-panel hidden" aria-label="Direct message">
+    <div class="dm-head">
+      <span id="dmAvatar" class="mini-avatar">👤</span>
+      <div class="dm-head-text">
+        <strong id="dmName">—</strong>
+        <span id="dmStatus">Offline</span>
+      </div>
+      <button id="dmVoiceBtn" class="dm-call-btn" type="button" title="Voice call">📞</button>
+      <button id="dmVideoBtn" class="dm-call-btn" type="button" title="Video call">📹</button>
+      <button id="dmCloseBtn" class="icon-close" type="button" aria-label="Close direct message">×</button>
+    </div>
+    <div id="dmMessages" class="dm-messages"></div>
+    <div id="dmReplyChip" class="reply-chip hidden">
+      <span id="dmReplyChipText" class="reply-chip-text"></span>
+      <button id="dmReplyChipCancel" class="mini-add" type="button">×</button>
+    </div>
+    <form id="dmForm" class="composer dm-composer">
+      <input id="dmInput" maxlength="2000" placeholder="Message..." autocomplete="off" />
+      <button id="dmMicBtn" class="icon-action" type="button" title="Record a voice message">🎙</button>
+      <button class="btn sky" type="submit">Send</button>
+    </form>
+    <div id="dmRecordBar" class="record-bar hidden">
+      <span class="record-dot"></span>
+      <span id="dmRecordTime" class="record-time">0:00</span>
+      <span id="dmRecordBars" class="record-bars"></span>
+      <button id="dmRecordCancelBtn" class="record-btn cancel" type="button">✕</button>
+      <button id="dmRecordSendBtn" class="record-btn send" type="button">➤</button>
+    </div>
+  </aside>
+
+  <!-- Incoming call popup -->
+  <div id="incomingCall" class="incoming-call hidden" role="alertdialog" aria-label="Incoming call">
+    <span id="incomingAvatar" class="big-avatar">👤</span>
+    <div class="incoming-text">
+      <strong id="incomingName">Someone</strong>
+      <span id="incomingKind">Incoming voice call…</span>
+    </div>
+    <button id="declineCallBtn" class="call-action decline" type="button" aria-label="Decline call">✕</button>
+    <button id="acceptCallBtn" class="call-action accept" type="button" aria-label="Accept call">📞</button>
+  </div>
+
+  <!-- Full-screen 1:1 call -->
+  <div id="callScreen" class="call-screen hidden" aria-label="Active call">
+    <video id="dmRemoteVideo" class="call-remote-video" autoplay playsinline></video>
+    <div id="dmCallAvatarWrap" class="call-avatar-wrap">
+      <span id="dmCallAvatar" class="call-big-avatar">👤</span>
+    </div>
+    <video id="dmLocalVideo" class="call-local-video hidden" autoplay playsinline muted></video>
+    <div class="call-top">
+      <strong id="dmCallName">—</strong>
+      <span id="dmCallStatus">Calling…</span>
+      <span id="dmCallTimer" class="call-timer"></span>
+    </div>
+    <div class="call-controls-row">
+      <button id="dmMuteBtn" class="call-ctrl" type="button" title="Mute">🎙</button>
+      <button id="dmVideoToggleBtn" class="call-ctrl" type="button" title="Camera on/off">📹</button>
+      <button id="dmMinimizeBtn" class="call-ctrl" type="button" title="Minimize call">▾</button>
+      <button id="dmHangupBtn" class="call-ctrl hangup" type="button" title="End call">📞</button>
+    </div>
+  </div>
+
+  <!-- Minimized call (picture-in-picture inside the app) -->
+  <div id="callPiP" class="call-pip hidden" aria-label="Active call (minimized)">
+    <div class="call-pip-main" id="callPiPMain">
+      <video id="dmPipVideo" class="call-pip-video" autoplay playsinline></video>
+      <span id="dmPipAvatar" class="call-pip-avatar">👤</span>
+      <span id="dmPipTimer" class="call-pip-timer">0:00</span>
+    </div>
+    <div class="call-pip-actions">
+      <button id="dmPipMuteBtn" class="call-pip-btn" type="button" title="Mute">🎙</button>
+      <button id="dmPipHangupBtn" class="call-pip-btn danger" type="button" title="End call">📞</button>
+    </div>
+  </div>
+
+  <!-- Forward picker -->
+  <div id="forwardModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="forwardTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div><h2 id="forwardTitle">Forward message</h2><p class="muted">Choose where to forward it.</p></div>
+        <button id="closeForwardBtn" class="icon-close" type="button" aria-label="Close forward">×</button>
+      </div>
+      <div id="forwardList" class="forward-list"></div>
+    </div>
+  </div>
+
+  <!-- Per-message actions menu -->
+  <div id="msgMenu" class="msg-menu hidden" role="menu">
+    <button type="button" data-action="reply">↩ Reply</button>
+    <button type="button" data-action="forward">↪ Forward</button>
+    <button type="button" data-action="delete" id="msgMenuDelete">🗑 Delete</button>
   </div>
 
   <div id="remoteAudioBox" class="hidden-audio" aria-hidden="true"></div>

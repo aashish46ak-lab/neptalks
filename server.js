@@ -49,6 +49,9 @@ const MEMBER_COLORS = ['#0ea5e9', '#f59e0b', '#ec4899', '#22c55e', '#8b5cf6', '#
 const PROVIDERS = ['Guest', 'Google', 'GitHub'];
 const STATUSES = ['Online', 'In Voice', 'Coding', 'AFK', 'Do Not Disturb'];
 const rooms = new Map();
+// 1:1 DM calls awaiting an answer, keyed by callee socket id:
+// { callerId, kind, startedAt, answeredAt, timer }
+const pendingCalls = new Map();
 
 function cleanText(value, max = 300) {
   return String(value || '').replace(/[<>&"']/g, '').trim().replace(/\s+/g, ' ').slice(0, max);
@@ -210,11 +213,11 @@ function authorSnapshot(member) {
 function guideAuthor() {
   return { id: 'system', name: 'NEPTALKS Guide', provider: 'NEPTALKS', color: '#0ea5e9', avatarEmoji: '🎙', avatarImage: '' };
 }
-function addMessage(room, channelId, author, text, attachment = null, isSystem = false) {
-  if (!room.textChannels.some((c) => c.id === channelId)) return null;
-  const message = {
+function buildMessage(author, text, attachment, isSystem, extra = {}) {
+  return {
     id: makeId('msg-'),
-    channelId,
+    channelId: extra.channelId || null,
+    dmId: extra.dmId || null,
     authorId: author.id,
     authorName: author.name,
     provider: author.provider || 'Guest',
@@ -223,17 +226,65 @@ function addMessage(room, channelId, author, text, attachment = null, isSystem =
     avatarImage: author.avatarImage || '',
     text: cleanText(text, 2000),
     attachment: attachment || null,
+    replyTo: extra.replyTo || null,
+    forwardedFrom: extra.forwardedFrom || null,
+    callMeta: extra.callMeta || null,
+    deleted: false,
+    unsent: false,
     reactions: {},
     isSystem,
     ts: Date.now(),
   };
-  if (!message.text && !message.attachment) return null;
+}
+function addMessage(room, channelId, author, text, attachment = null, isSystem = false, extra = {}) {
+  if (!room.textChannels.some((c) => c.id === channelId)) return null;
+  const message = buildMessage(author, text, attachment, isSystem, { ...extra, channelId });
+  if (!message.text && !message.attachment && !message.callMeta) return null;
   room.messagesByChannel[channelId].push(message);
   if (room.messagesByChannel[channelId].length > 250) {
     room.messagesByChannel[channelId].splice(0, room.messagesByChannel[channelId].length - 250);
   }
   io.to(room.slug).emit('messageCreated', message);
   return message;
+}
+function dmKeyOf(a, b) { return [String(a), String(b)].sort().join('__'); }
+function getDm(room, a, b) {
+  if (!room.dms) room.dms = {};
+  const key = dmKeyOf(a, b);
+  if (!room.dms[key]) room.dms[key] = { id: `dm-${key}`, userA: String(a), userB: String(b), messages: [] };
+  return room.dms[key];
+}
+function emitDmMessage(room, convo, message) {
+  io.to(convo.userA).emit('dmMessage', { withUserId: convo.userB, message });
+  io.to(convo.userB).emit('dmMessage', { withUserId: convo.userA, message });
+}
+function addDmMessage(room, userA, userB, author, text, attachment = null, extra = {}) {
+  const convo = getDm(room, userA, userB);
+  const message = buildMessage(author, text, attachment, Boolean(extra.isSystem) || author.id === 'system', { ...extra, dmId: convo.id });
+  convo.messages.push(message);
+  if (convo.messages.length > 250) convo.messages.splice(0, convo.messages.length - 250);
+  emitDmMessage(room, convo, message);
+  return message;
+}
+function systemAuthor() {
+  return { id: 'system', name: 'NEPTALKS', provider: 'NEPTALKS', color: '#0ea5e9', avatarEmoji: '📞', avatarImage: '' };
+}
+function logCallMessage(room, callerId, calleeId, kind, status, durationSec = 0) {
+  return addDmMessage(room, callerId, calleeId, systemAuthor(), '', null, {
+    isSystem: true,
+    callMeta: { kind: kind === 'video' ? 'video' : 'voice', status, durationSec: Math.max(0, Math.round(durationSec || 0)), callerId, calleeId },
+  });
+}
+function quoteOf(target) {
+  if (!target || target.deleted) return null;
+  const kind = target.attachment && target.attachment.kind === 'voice' ? 'voice' : target.attachment ? 'file' : 'text';
+  const fallback = kind === 'voice' ? 'Voice message' : target.attachment ? (target.attachment.name || 'Attachment') : '';
+  return {
+    messageId: target.id,
+    authorName: target.authorName,
+    snippet: cleanText(target.text || fallback, 90),
+    kind,
+  };
 }
 function seedRoom(room) {
   const guide = guideAuthor();
@@ -270,6 +321,7 @@ function createRoom(slug) {
       'design-ideas': [],
     },
     typingByChannel: {},
+    dms: {},
   };
   rooms.set(slug, room);
   seedRoom(room);
@@ -364,6 +416,23 @@ function applyProfile(member, profile = {}) {
 }
 function cleanAttachment(value) {
   if (!value || typeof value !== 'object') return null;
+  if (value.kind === 'voice' || String(value.type || '').startsWith('audio/')) {
+    const dataUrl = typeof value.dataUrl === 'string' && value.dataUrl.startsWith('data:audio/') && value.dataUrl.length <= 4000000 ? value.dataUrl : '';
+    if (!dataUrl) return null;
+    const peaks = Array.isArray(value.peaks)
+      ? value.peaks.slice(0, 64).map((n) => { const x = Number(n); return Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0.3; })
+      : [];
+    const size = Number(value.size);
+    return {
+      kind: 'voice',
+      name: 'Voice message',
+      type: cleanText(value.type, 80) || 'audio/webm',
+      size: Number.isFinite(size) ? Math.min(size, 4 * 1024 * 1024) : 0,
+      dataUrl,
+      durationMs: Math.min(Math.max(Number(value.durationMs) || 0, 0), 120000),
+      peaks,
+    };
+  }
   const name = cleanText(value.name, 120) || 'file';
   const type = cleanText(value.type, 80) || 'application/octet-stream';
   const size = Number(value.size);
@@ -385,6 +454,15 @@ function removeMemberFromRoom(socket) {
   socket.data.roomSlug = null;
   if (!room) return;
   const member = getMember(room, socket.id);
+  // End any ringing/active 1:1 call involving this socket.
+  pendingCalls.forEach((pending, calleeId) => {
+    if (pending.callerId === socket.id || calleeId === socket.id) {
+      if (pending.timer) clearTimeout(pending.timer);
+      pendingCalls.delete(calleeId);
+      const otherId = pending.callerId === socket.id ? calleeId : pending.callerId;
+      io.to(otherId).emit('callEnded', { from: socket.id, reason: 'disconnected' });
+    }
+  });
   const wasInVoice = member && member.mediaJoined;
   room.members = room.members.filter((m) => m.id !== socket.id);
   Object.values(room.typingByChannel).forEach((map) => delete map[socket.id]);
@@ -568,18 +646,185 @@ io.on('connection', (socket) => {
     done({ ok: true, channel });
   });
 
-  socket.on('sendMessage', ({ channelId, text, attachment } = {}) => {
+  socket.on('sendMessage', ({ channelId, text, attachment, replyToId } = {}) => {
     const room = rooms.get(socket.data.roomSlug || '');
     if (!room) return;
     const member = getMember(room, socket.id);
     const channel = room.textChannels.find((c) => c.id === channelId);
     if (!member || !channel) return;
     const clean = cleanAttachment(attachment);
-    const finalText = cleanText(text, 2000) || (clean ? `Shared ${clean.name}` : '');
+    const finalText = cleanText(text, 2000) || (clean && clean.kind !== 'voice' ? `Shared ${clean.name}` : '');
     if (!finalText && !clean) return;
     delete room.typingByChannel[channel.id]?.[socket.id];
     emitTyping(room, channel.id);
-    addMessage(room, channel.id, authorSnapshot(member), finalText, clean, false);
+    const target = replyToId ? (room.messagesByChannel[channel.id] || []).find((m) => m.id === replyToId) : null;
+    addMessage(room, channel.id, authorSnapshot(member), finalText, clean, false, { replyTo: quoteOf(target) });
+  });
+
+  socket.on('sendDm', ({ toUserId, text, attachment, replyToId } = {}) => {
+    const room = rooms.get(socket.data.roomSlug || '');
+    if (!room) return;
+    const member = getMember(room, socket.id);
+    const peer = getMember(room, String(toUserId || ''));
+    if (!member || !peer || peer.id === member.id) return;
+    const clean = cleanAttachment(attachment);
+    const finalText = cleanText(text, 2000) || (clean && clean.kind !== 'voice' ? `Shared ${clean.name}` : '');
+    if (!finalText && !clean) return;
+    const convo = getDm(room, member.id, peer.id);
+    const target = replyToId ? convo.messages.find((m) => m.id === replyToId) : null;
+    addDmMessage(room, member.id, peer.id, authorSnapshot(member), finalText, clean, { replyTo: quoteOf(target) });
+  });
+
+  socket.on('dmHistory', ({ withUserId } = {}, callback) => {
+    const done = (payload) => { if (typeof callback === 'function') callback(payload); };
+    const room = rooms.get(socket.data.roomSlug || '');
+    if (!room) return done({ ok: false, messages: [] });
+    const member = getMember(room, socket.id);
+    const peer = getMember(room, String(withUserId || ''));
+    if (!member || !peer) return done({ ok: false, messages: [] });
+    const convo = getDm(room, member.id, peer.id);
+    done({ ok: true, peer: publicMember(peer, room), messages: convo.messages });
+  });
+
+  socket.on('deleteMessage', ({ scope, channelId, withUserId, messageId } = {}) => {
+    const room = rooms.get(socket.data.roomSlug || '');
+    if (!room) return;
+    const member = getMember(room, socket.id);
+    if (!member || !messageId) return;
+    let message = null;
+    if (scope === 'dm') {
+      const peer = getMember(room, String(withUserId || ''));
+      if (!peer) return;
+      const convo = getDm(room, member.id, peer.id);
+      message = convo.messages.find((m) => m.id === messageId);
+      if (!message || message.deleted) return;
+      const mine = message.authorId === member.id;
+      message.deleted = true;
+      message.unsent = mine;
+      message.text = '';
+      message.attachment = null;
+      message.replyTo = null;
+      io.to(convo.userA).emit('dmUpdated', { withUserId: convo.userB, message });
+      io.to(convo.userB).emit('dmUpdated', { withUserId: convo.userA, message });
+    } else {
+      const messages = room.messagesByChannel[channelId] || [];
+      message = messages.find((m) => m.id === messageId);
+      if (!message || message.deleted) return;
+      const mine = message.authorId === member.id;
+      message.deleted = true;
+      message.unsent = mine;
+      message.text = '';
+      message.attachment = null;
+      message.replyTo = null;
+      io.to(room.slug).emit('messageUpdated', { channelId, message });
+    }
+  });
+
+  socket.on('forwardMessage', ({ scope, channelId, withUserId, messageId, targetKind, targetId } = {}) => {
+    const room = rooms.get(socket.data.roomSlug || '');
+    if (!room) return;
+    const member = getMember(room, socket.id);
+    if (!member || !messageId) return;
+    let source = null;
+    if (scope === 'dm') {
+      const peer = getMember(room, String(withUserId || ''));
+      if (!peer) return;
+      source = getDm(room, member.id, peer.id).messages.find((m) => m.id === messageId);
+    } else {
+      source = (room.messagesByChannel[channelId] || []).find((m) => m.id === messageId);
+    }
+    if (!source || source.deleted || source.callMeta) return;
+    const attachmentCopy = source.attachment ? JSON.parse(JSON.stringify(source.attachment)) : null;
+    const extra = { forwardedFrom: source.authorName };
+    if (targetKind === 'dm') {
+      const target = getMember(room, String(targetId || ''));
+      if (!target || target.id === member.id) return;
+      addDmMessage(room, member.id, target.id, authorSnapshot(member), source.text || '', attachmentCopy, extra);
+    } else {
+      const targetChannel = room.textChannels.find((c) => c.id === targetId);
+      if (!targetChannel) return;
+      addMessage(room, targetChannel.id, authorSnapshot(member), source.text || '', attachmentCopy, false, extra);
+    }
+    socket.emit('messageForwarded', { ok: true });
+  });
+
+  socket.on('callInvite', ({ to, kind } = {}) => {
+    const room = rooms.get(socket.data.roomSlug || '');
+    if (!room) return;
+    const caller = getMember(room, socket.id);
+    const callee = getMember(room, String(to || ''));
+    if (!caller || !callee || callee.id === caller.id) return;
+    if (pendingCalls.has(callee.id)) {
+      socket.emit('callFailed', { reason: 'busy', withUserId: callee.id });
+      return;
+    }
+    const cleanKind = kind === 'video' ? 'video' : 'voice';
+    const pending = { callerId: caller.id, kind: cleanKind, startedAt: Date.now(), answeredAt: null, timer: null };
+    pending.timer = setTimeout(() => {
+      const current = pendingCalls.get(callee.id);
+      if (!current || current !== pending || current.answeredAt) return;
+      pendingCalls.delete(callee.id);
+      logCallMessage(room, caller.id, callee.id, cleanKind, 'missed');
+      io.to(caller.id).emit('callMissed', { withUserId: callee.id, kind: cleanKind });
+      io.to(callee.id).emit('callMissedIncoming', { withUserId: caller.id, kind: cleanKind });
+    }, 35000);
+    pendingCalls.set(callee.id, pending);
+    io.to(callee.id).emit('callIncoming', { from: caller.id, kind: cleanKind, caller: authorSnapshot(caller) });
+  });
+
+  socket.on('callAccept', ({ to } = {}) => {
+    const pending = pendingCalls.get(socket.id);
+    if (!pending || pending.callerId !== String(to || '') || pending.answeredAt) return;
+    pending.answeredAt = Date.now();
+    if (pending.timer) clearTimeout(pending.timer);
+    pending.timer = null;
+    io.to(pending.callerId).emit('callAccepted', { from: socket.id });
+  });
+
+  socket.on('callDecline', ({ to } = {}) => {
+    const room = rooms.get(socket.data.roomSlug || '');
+    const pending = pendingCalls.get(socket.id);
+    if (!room || !pending || pending.callerId !== String(to || '')) return;
+    if (pending.timer) clearTimeout(pending.timer);
+    pendingCalls.delete(socket.id);
+    logCallMessage(room, pending.callerId, socket.id, pending.kind, 'missed');
+    io.to(pending.callerId).emit('callDeclined', { from: socket.id });
+    io.to(socket.id).emit('callMissedIncoming', { withUserId: pending.callerId, kind: pending.kind });
+  });
+
+  socket.on('callHangup', ({ to, durationSec } = {}) => {
+    const room = rooms.get(socket.data.roomSlug || '');
+    if (!room) return;
+    const me = socket.id;
+    const other = String(to || '');
+    const pending = pendingCalls.get(me) && pendingCalls.get(me).callerId === other
+      ? pendingCalls.get(me)
+      : pendingCalls.get(other) && pendingCalls.get(other).callerId === me
+        ? pendingCalls.get(other)
+        : null;
+    if (pending) {
+      if (pending.timer) clearTimeout(pending.timer);
+      const calleeId = pending.callerId === me ? other : me;
+      pendingCalls.delete(calleeId);
+      if (pending.answeredAt) {
+        const secs = Math.max(0, Math.round((Date.now() - pending.answeredAt) / 1000));
+        logCallMessage(room, pending.callerId, calleeId, pending.kind, 'ended', secs);
+      } else if (pending.callerId === me) {
+        // caller hung up before an answer — that is a missed call for the callee
+        logCallMessage(room, pending.callerId, calleeId, pending.kind, 'missed');
+        io.to(calleeId).emit('callMissedIncoming', { withUserId: me, kind: pending.kind });
+      }
+    }
+    io.to(other).emit('callEnded', { from: me, durationSec: Math.max(0, Math.round(Number(durationSec) || 0)) });
+  });
+
+  socket.on('callSignal', ({ to, data } = {}) => {
+    const room = rooms.get(socket.data.roomSlug || '');
+    if (!room || !to || !data) return;
+    const sender = getMember(room, socket.id);
+    const target = getMember(room, String(to));
+    if (!sender || !target) return;
+    io.to(String(to)).emit('callSignal', { from: socket.id, data });
   });
 
   socket.on('addReaction', ({ channelId, messageId, emoji } = {}) => {
