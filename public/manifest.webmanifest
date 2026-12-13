@@ -1,0 +1,14 @@
+{
+  "name": "NEPTALKS — Talk & Chat",
+  "short_name": "NepTalks",
+  "description": "Rooms for text, voice, camera, screen sharing and private calls.",
+  "start_url": "/r/dev",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b111e",
+  "theme_color": "#0b111e",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

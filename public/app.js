@@ -496,6 +496,8 @@ socket.on('roomJoined', ({ playerId, state: roomState }) => {
     if (call.screenSharing) socket.emit('screenState', { on: true, trackId: call.screenTrack ? call.screenTrack.id : '' });
   }
   renderState(true);
+  maybeRestoreIncomingCall();
+  if ('Notification' in window && Notification.permission === 'granted') ensurePushSubscription(true);
 });
 socket.on('roomUpdated', (roomState) => {
   state = roomState;
@@ -2192,39 +2194,89 @@ function startRingback() {
   o1.connect(gain); o2.connect(gain);
   o1.start(); o2.start();
   ringNodes = [o1, o2];
+  // "Toot-toot" ringback: three short dual-tone beeps, then a pause.
   const cycle = () => {
     const t = ctx.currentTime;
     gain.gain.cancelScheduledValues(t);
     gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.exponentialRampToValueAtTime(0.05, t + 0.06);
-    gain.gain.setValueAtTime(0.05, t + 1.9);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 2.05);
+    for (const off of [0, 0.35, 0.7]) {
+      gain.gain.exponentialRampToValueAtTime(0.055, t + off + 0.02);
+      gain.gain.setValueAtTime(0.055, t + off + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + off + 0.22);
+    }
   };
   cycle();
-  ringTimerInt = setInterval(cycle, 6000);
+  ringTimerInt = setInterval(cycle, 4200);
 }
 function startIncomingRing() {
   stopCallSounds();
   const ctx = ensureCallAudio();
   if (!ctx) return;
-  const notes = [1046, 1046, 1318, 1568, 1318, 1046, 880, 1046];
-  let i = 0;
+  // iPhone-style marimba ringtone, synthesized live (woody decay per note).
+  const melody = [659.25, 783.99, 1046.5, 1318.51, 1567.98, 1318.51, 1046.5, 783.99,
+                  659.25, 783.99, 1046.5, 1318.51, 1174.66, 1046.5, 783.99, 659.25, 0, 0, 0, 0];
+  let step = 0;
   const playStep = () => {
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    o.type = 'triangle';
-    o.frequency.value = notes[i % notes.length];
-    i += 1;
+    const freq = melody[step % melody.length];
+    step += 1;
+    if (!freq) return;
     const t = ctx.currentTime;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.09, t + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-    o.connect(g); g.connect(ctx.destination);
-    o.start(t); o.stop(t + 0.2);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.16, t + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    gain.connect(ctx.destination);
+    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = freq;
+    const harmonic = ctx.createOscillator(); harmonic.type = 'sine'; harmonic.frequency.value = freq * 4;
+    const hg = ctx.createGain();
+    hg.gain.setValueAtTime(0.045, t);
+    hg.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+    o.connect(gain); harmonic.connect(hg); hg.connect(gain);
+    o.start(t); harmonic.start(t);
+    o.stop(t + 0.5); harmonic.stop(t + 0.15);
+    if (!ringNodes) ringNodes = [];
+    if (ringNodes.length > 40) ringNodes = ringNodes.slice(-20);
+    ringNodes.push(o, harmonic);
   };
   playStep();
-  ringTimerInt = setInterval(playStep, 240);
+  ringTimerInt = setInterval(playStep, 170);
 }
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) output[i] = raw.charCodeAt(i);
+  return output;
+}
+async function ensurePushSubscription(quiet = false) {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    if (!quiet) showToast('Push call alerts are not supported in this browser.', true);
+    return false;
+  }
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    let perm = Notification.permission;
+    if (perm === 'default') perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      if (!quiet) showToast('Allow notifications to get call alerts even when NEPTALKS is closed.', true);
+      return false;
+    }
+    const keyRes = await fetch('/push/vapid-public-key');
+    if (!keyRes.ok) throw new Error('vapid unavailable');
+    const { publicKey } = await keyRes.json();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });
+    socket.emit('pushSubscribe', { subscription: sub.toJSON() });
+    if (!quiet) showToast('Call alerts on — you will be notified even if the app is closed.');
+    return true;
+  } catch (e) {
+    console.error(e);
+    if (!quiet) showToast('Could not enable call alerts.', true);
+    return false;
+  }
+}
+$('dmPushBtn').addEventListener('click', () => ensurePushSubscription(false));
 async function acquireWakeLock() {
   try {
     if ('wakeLock' in navigator && !dmCall.wakeLock) dmCall.wakeLock = await navigator.wakeLock.request('screen');
@@ -2412,6 +2464,7 @@ async function startDmCall(peerId, kind = 'voice') {
 async function acceptIncomingCall() {
   const from = dmCall.incomingFrom;
   if (!from) return;
+  ensurePushSubscription(true);
   stopCallSounds();
   $('incomingCall').classList.add('hidden');
   dmCall.peerId = from;
@@ -2448,11 +2501,7 @@ function hangupDmCall() {
   if (peerId) socket.emit('callHangup', { to: peerId, durationSec: secs });
   cleanupDmCall();
 }
-socket.on('callIncoming', ({ from, kind, caller }) => {
-  if (dmCall.phase !== 'idle') {
-    socket.emit('callDecline', { to: from });
-    return;
-  }
+function showIncomingPopup(from, kind, caller) {
   dmCall.incomingFrom = from;
   dmCall.incomingKind = kind === 'video' ? 'video' : 'voice';
   dmCall.incomingCaller = caller || null;
@@ -2463,7 +2512,26 @@ socket.on('callIncoming', ({ from, kind, caller }) => {
   $('incomingCall').classList.remove('hidden');
   startIncomingRing();
   if (navigator.vibrate) navigator.vibrate([280, 120, 280]);
+}
+socket.on('callIncoming', ({ from, kind, caller }) => {
+  if (dmCall.phase !== 'idle') {
+    socket.emit('callDecline', { to: from });
+    return;
+  }
+  showIncomingPopup(from, kind, caller);
 });
+function maybeRestoreIncomingCall() {
+  const params = new URLSearchParams(window.location.search);
+  const fromParam = params.get('incomingCall');
+  const autoAccept = params.get('autoAccept') === '1';
+  if (fromParam) window.history.replaceState({}, '', window.location.pathname);
+  if (dmCall.phase !== 'idle') return;
+  socket.emit('requestPendingCall', (pending) => {
+    if (!pending || dmCall.phase !== 'idle') return;
+    showIncomingPopup(pending.from, pending.kind, pending.caller);
+    if (autoAccept) setTimeout(() => acceptIncomingCall(), 700);
+  });
+}
 socket.on('callAccepted', async ({ from }) => {
   if (dmCall.phase !== 'outgoing' || dmCall.peerId !== from || !dmCall.pc) return;
   stopCallSounds();

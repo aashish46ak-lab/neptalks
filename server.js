@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
+const webPush = require('web-push');
 
 // Minimal .env loader (KEY=value lines). Real environment variables take precedence.
 (function loadDotEnv() {
@@ -52,6 +53,48 @@ const rooms = new Map();
 // 1:1 DM calls awaiting an answer, keyed by callee socket id:
 // { callerId, kind, startedAt, answeredAt, timer }
 const pendingCalls = new Map();
+
+// Web Push (call alerts even when the tab/app is closed).
+// Keys come from env, else a local .vapid.json generated on first run.
+function loadVapidKeys() {
+  if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+    return { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY };
+  }
+  const file = path.join(__dirname, '.vapid.json');
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (saved.publicKey && saved.privateKey) return saved;
+  } catch {}
+  const keys = webPush.generateVAPIDKeys();
+  try { fs.writeFileSync(file, JSON.stringify(keys, null, 2)); } catch {}
+  return keys;
+}
+const vapidKeys = loadVapidKeys();
+try {
+  webPush.setVapidDetails(
+    process.env.VAPID_SUBJECT || 'mailto:admin@neptalks.local',
+    vapidKeys.publicKey,
+    vapidKeys.privateKey,
+  );
+} catch (e) { console.error('VAPID setup failed:', e.message); }
+// memberId (socket id) -> push subscription JSON
+const pushSubs = new Map();
+async function sendCallPush(room, calleeId, callerMember, kind) {
+  const sub = pushSubs.get(calleeId);
+  if (!sub) return;
+  const payload = JSON.stringify({
+    title: callerMember.displayName || 'Someone',
+    body: kind === 'video' ? 'Incoming video call…' : 'Incoming voice call…',
+    tag: `call-${callerMember.id}`,
+    url: `/r/${room.slug}?incomingCall=${callerMember.id}`,
+    acceptUrl: `/r/${room.slug}?incomingCall=${callerMember.id}&autoAccept=1`,
+  });
+  try {
+    await webPush.sendNotification(sub, payload);
+  } catch (e) {
+    if (e.statusCode === 404 || e.statusCode === 410) pushSubs.delete(calleeId);
+  }
+}
 
 function cleanText(value, max = 300) {
   return String(value || '').replace(/[<>&"']/g, '').trim().replace(/\s+/g, ' ').slice(0, max);
@@ -454,6 +497,7 @@ function removeMemberFromRoom(socket) {
   socket.data.roomSlug = null;
   if (!room) return;
   const member = getMember(room, socket.id);
+  pushSubs.delete(socket.id);
   // End any ringing/active 1:1 call involving this socket.
   pendingCalls.forEach((pending, calleeId) => {
     if (pending.callerId === socket.id || calleeId === socket.id) {
@@ -474,6 +518,10 @@ function removeMemberFromRoom(socket) {
   emitRoom(room);
   if (member) addMessage(room, 'general-chat', guideAuthor(), `${member.displayName} left the room.`, null, true);
 }
+
+app.get('/push/vapid-public-key', (req, res) => {
+  res.json({ publicKey: vapidKeys.publicKey });
+});
 
 app.get('/auth/google/status', (req, res) => {
   res.json({ configured: googleConfigured(), user: getSessionUser(req) });
@@ -748,6 +796,21 @@ io.on('connection', (socket) => {
     socket.emit('messageForwarded', { ok: true });
   });
 
+  socket.on('pushSubscribe', ({ subscription } = {}) => {
+    if (!subscription || !subscription.endpoint || !subscription.keys) return;
+    pushSubs.set(socket.id, subscription);
+  });
+
+  socket.on('requestPendingCall', (callback) => {
+    const done = (payload) => { if (typeof callback === 'function') callback(payload); };
+    const room = rooms.get(socket.data.roomSlug || '');
+    const pending = pendingCalls.get(socket.id);
+    if (!room || !pending || pending.answeredAt) return done(null);
+    const caller = getMember(room, pending.callerId);
+    if (!caller) return done(null);
+    done({ from: pending.callerId, kind: pending.kind, caller: authorSnapshot(caller) });
+  });
+
   socket.on('callInvite', ({ to, kind } = {}) => {
     const room = rooms.get(socket.data.roomSlug || '');
     if (!room) return;
@@ -770,6 +833,8 @@ io.on('connection', (socket) => {
     }, 35000);
     pendingCalls.set(callee.id, pending);
     io.to(callee.id).emit('callIncoming', { from: caller.id, kind: cleanKind, caller: authorSnapshot(caller) });
+    // Wake the callee's device even if the app/tab is closed.
+    sendCallPush(room, callee.id, caller, cleanKind).catch(() => {});
   });
 
   socket.on('callAccept', ({ to } = {}) => {
