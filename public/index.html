@@ -314,13 +314,19 @@
 
   <!-- Incoming call popup -->
   <div id="incomingCall" class="incoming-call hidden" role="alertdialog" aria-label="Incoming call">
-    <span id="incomingAvatar" class="big-avatar">👤</span>
-    <div class="incoming-text">
-      <strong id="incomingName">Someone</strong>
-      <span id="incomingKind">Incoming voice call…</span>
+    <span id="incomingAvatar" class="incoming-avatar">👤</span>
+    <strong id="incomingName" class="incoming-name">Someone</strong>
+    <span id="incomingKind" class="incoming-kind">Incoming voice call…</span>
+    <div class="incoming-actions">
+      <div class="incoming-act">
+        <button id="declineCallBtn" class="call-action decline" type="button" aria-label="Decline call">📞</button>
+        <span>Decline</span>
+      </div>
+      <div class="incoming-act">
+        <button id="acceptCallBtn" class="call-action accept" type="button" aria-label="Accept call">📞</button>
+        <span>Accept</span>
+      </div>
     </div>
-    <button id="declineCallBtn" class="call-action decline" type="button" aria-label="Decline call">✕</button>
-    <button id="acceptCallBtn" class="call-action accept" type="button" aria-label="Accept call">📞</button>
   </div>
 
   <!-- Full-screen 1:1 call -->
@@ -336,10 +342,26 @@
       <span id="dmCallTimer" class="call-timer"></span>
     </div>
     <div class="call-controls-row">
-      <button id="dmMuteBtn" class="call-ctrl" type="button" title="Mute">🎙</button>
-      <button id="dmVideoToggleBtn" class="call-ctrl" type="button" title="Camera on/off">📹</button>
-      <button id="dmMinimizeBtn" class="call-ctrl" type="button" title="Minimize call">▾</button>
-      <button id="dmHangupBtn" class="call-ctrl hangup" type="button" title="End call">📞</button>
+      <div class="call-ctrl-wrap">
+        <button id="dmMuteBtn" class="call-ctrl" type="button" title="Mute">🎙</button>
+        <span>Mute</span>
+      </div>
+      <div class="call-ctrl-wrap">
+        <button id="dmVideoToggleBtn" class="call-ctrl" type="button" title="Camera on/off">📹</button>
+        <span>Video</span>
+      </div>
+      <div class="call-ctrl-wrap">
+        <button id="dmSwitchCamBtn" class="call-ctrl" type="button" title="Switch camera">🔄</button>
+        <span>Flip</span>
+      </div>
+      <div class="call-ctrl-wrap">
+        <button id="dmMinimizeBtn" class="call-ctrl" type="button" title="Minimize call">▾</button>
+        <span>Minimize</span>
+      </div>
+      <div class="call-ctrl-wrap">
+        <button id="dmHangupBtn" class="call-ctrl hangup" type="button" title="End call">📞</button>
+        <span>End</span>
+      </div>
     </div>
   </div>
 

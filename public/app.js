@@ -2214,7 +2214,7 @@ function startIncomingRing() {
   if (!ctx) return;
   // iPhone-style marimba ringtone, synthesized live (woody decay per note).
   const melody = [659.25, 783.99, 1046.5, 1318.51, 1567.98, 1318.51, 1046.5, 783.99,
-                  659.25, 783.99, 1046.5, 1318.51, 1174.66, 1046.5, 783.99, 659.25, 0, 0, 0, 0];
+                  659.25, 783.99, 1046.5, 1318.51, 1174.66, 1046.5, 783.99, 659.25, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   let step = 0;
   const playStep = () => {
     const freq = melody[step % melody.length];
@@ -2384,6 +2384,44 @@ function toggleDmMute() {
   track.enabled = !track.enabled;
   dmCall.muted = !track.enabled;
   updateDmCallButtons();
+}
+async function switchDmCamera() {
+  if (!dmCall.localStream) return;
+  const currentTrack = dmCall.localStream.getVideoTracks()[0];
+  const nextFacing = dmCall._facing === 'environment' ? 'user' : 'environment';
+  try {
+    const constraints = nextFacing === 'environment' ? { facingMode: { exact: 'environment' } } : { facingMode: 'user' };
+    const stream = await navigator.mediaDevices.getUserMedia({ video: constraints });
+    const track = stream.getVideoTracks()[0];
+    if (!track) return;
+    dmCall._facing = nextFacing;
+    if (currentTrack && dmCall.pc) {
+      const sender = dmCall.pc.getSenders().find((s) => s.track === currentTrack);
+      if (sender) {
+        await sender.replaceTrack(track);
+        dmCall.localStream.removeTrack(currentTrack);
+        currentTrack.stop();
+        dmCall.localStream.addTrack(track);
+        attachLocalPreview();
+        updateDmCallButtons();
+        return;
+      }
+    }
+    if (currentTrack) {
+      dmCall.localStream.removeTrack(currentTrack);
+      currentTrack.stop();
+    }
+    dmCall.localStream.addTrack(track);
+    dmCall.kind = 'video';
+    if (dmCall.pc) {
+      dmCall.pc.addTrack(track, dmCall.localStream);
+      const offer = await dmCall.pc.createOffer();
+      await dmCall.pc.setLocalDescription(offer);
+      socket.emit('callSignal', { to: dmCall.peerId, data: { type: 'offer', offer: dmCall.pc.localDescription } });
+    }
+    attachLocalPreview();
+    updateDmCallButtons();
+  } catch { showToast('Could not switch camera.', true); }
 }
 async function toggleDmVideo() {
   const existing = dmCall.localStream && dmCall.localStream.getVideoTracks()[0];
@@ -2598,6 +2636,8 @@ $('dmPipHangupBtn').addEventListener('click', hangupDmCall);
 $('dmMuteBtn').addEventListener('click', toggleDmMute);
 $('dmPipMuteBtn').addEventListener('click', toggleDmMute);
 $('dmVideoToggleBtn').addEventListener('click', toggleDmVideo);
+$('dmSwitchCamBtn').addEventListener('click', switchDmCamera);
+document.addEventListener('pointerdown', () => ensureCallAudio(), { once: true });
 $('dmMinimizeBtn').addEventListener('click', () => {
   $('callScreen').classList.add('hidden');
   $('callPiP').classList.remove('hidden');
