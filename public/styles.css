@@ -732,3 +732,13 @@ button { cursor: pointer; }
 .forward-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 52dvh; overflow-y: auto; }
 .forward-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.09); border-radius: 12px; padding: 10px 12px; color: #e2e8f0; cursor: pointer; font-size: 13px; font-weight: 600; }
 .forward-item:hover { background: rgba(255,255,255,.1); }
+
+/* ── Link previews (OG cards) + post cards ── */
+.link-preview { display: flex; gap: 10px; align-items: stretch; margin-top: 6px; max-width: 420px; background: rgba(56,189,248,.07); border: 1px solid rgba(56,189,248,.28); border-left: 3px solid #38bdf8; border-radius: 12px; padding: 9px 11px; text-decoration: none; color: inherit; }
+.link-preview:hover { background: rgba(56,189,248,.13); }
+.lp-image { width: 74px; height: 74px; flex: 0 0 auto; object-fit: cover; border-radius: 9px; background: #1e293b; }
+.lp-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lp-title { font-size: 13px; font-weight: 700; color: #e2e8f0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lp-desc { font-size: 11px; color: #94a3b8; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lp-domain { margin-top: auto; font-size: 10px; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: .04em; }
+.message-row.post-card .message-body { background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.1); border-radius: 16px; padding: 12px 14px; }

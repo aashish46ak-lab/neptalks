@@ -18,7 +18,8 @@ NEPTALKS is a sleek dark-navy virtual chat room for text, voice, camera and scre
 - Live online / in-voice metric cards
 - **Direct messages + 1:1 calls**: click any online member to open a DM; 📞/📹 buttons place a private voice/video call with incoming-call popup + iPhone-style marimba ringtone, tooth-tooth ringback tone while calling out, Instagram-style call screens (full-screen incoming call with pulsing avatar + Accept/Decline, frosted-pill controls with mute/video/switch-camera/minimize/end), minimize to a draggable in-app PiP window, screen wake-lock during calls, and missed/ended calls logged in the thread with a **Call back** button
 - **Calls even when the app is closed**: optional Web Push alerts (🔔 in the DM header, VAPID keys auto-generated to `.vapid.json` or set `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`/`VAPID_SUBJECT`) — the service worker wakes the device with an Accept/Decline notification; accepting opens the app straight into the ringing call. Push needs an HTTPS origin (localhost works)
-- **Message actions**: ⋮ menu with Reply / Forward / Delete — or **Unsend** for your own messages; swipe any message right to reply, with the quoted original shown in the bubble
+- **Message actions**: ⋮ menu with Reply / Forward / **Repost** / Delete — or **Unsend** for your own messages; swipe any message right to reply, with the quoted original shown in the bubble
+- **Posts & link previews**: reposting publishes a message as a card in the room's **#posts** channel (with 🔁 attribution to the original author/channel, preserved across re-reposts); links shared anywhere unfurl server-side into **Open Graph cards** (image, title, description, domain) attached to the message
 - **Voice messages**: mic button records a voice note with a live pitch-varying waveform; bubbles show play/pause + animated waveform progress
 
 ## Run locally
@@ -53,6 +54,7 @@ Voice, camera and screen sharing require a secure context (`localhost` or HTTPS)
 SERVER_URL=http://localhost:3000 npm test
 npm run test:google
 npm run test:call-chat   # reply/forward/delete/voice/DM/call-signaling integration test
+npm run test:repost-link # OG link unfurl + repost-to-#posts integration test
 ```
 
 ## Deploy

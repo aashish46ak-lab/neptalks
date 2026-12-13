@@ -271,6 +271,8 @@ function buildMessage(author, text, attachment, isSystem, extra = {}) {
     attachment: attachment || null,
     replyTo: extra.replyTo || null,
     forwardedFrom: extra.forwardedFrom || null,
+    repostedFrom: extra.repostedFrom || null,
+    linkPreview: extra.linkPreview || null,
     callMeta: extra.callMeta || null,
     deleted: false,
     unsent: false,
@@ -318,6 +320,87 @@ function logCallMessage(room, callerId, calleeId, kind, status, durationSec = 0)
     callMeta: { kind: kind === 'video' ? 'video' : 'voice', status, durationSec: Math.max(0, Math.round(durationSec || 0)), callerId, calleeId },
   });
 }
+// ─── Link previews (Open Graph unfurl) ─────────────────────────────────────
+const unfurlCache = new Map();
+function decodeHtmlEntities(s) {
+  return String(s || '')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => { try { return String.fromCharCode(Number(n)); } catch { return ''; } });
+}
+function firstUrl(text) {
+  const m = String(text || '').match(/https?:\/\/[^\s<>"']+/);
+  return m ? m[0].replace(/[).,]+$/, '') : null;
+}
+function isPrivateHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return h === 'localhost' || h.endsWith('.local') || h === '::1' || h === '0.0.0.0'
+    || h.startsWith('127.') || h.startsWith('10.') || h.startsWith('192.168.')
+    || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+}
+async function fetchLinkPreview(url) {
+  if (unfurlCache.has(url)) return unfurlCache.get(url);
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (!['http:', 'https:'].includes(u.protocol) || isPrivateHost(u.hostname)) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4500);
+  try {
+    const r = await fetch(url, {
+      signal: ctrl.signal,
+      redirect: 'follow',
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; NEPTALKS-LinkPreview/1.0)' },
+    });
+    const ct = r.headers.get('content-type') || '';
+    if (!ct.includes('text/html')) return null;
+    let html = '';
+    if (r.body) {
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      while (html.length < 262144) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        html += dec.decode(value, { stream: true });
+      }
+      try { reader.cancel(); } catch {}
+    } else {
+      html = (await r.text()).slice(0, 262144);
+    }
+    const meta = (prop) => {
+      const m = html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]+content=["']([^"']*)["']`, 'i'))
+        || html.match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${prop}["']`, 'i'));
+      return m ? decodeHtmlEntities(m[1].trim()) : '';
+    };
+    const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const title = decodeHtmlEntities(meta('og:title') || (titleMatch ? titleMatch[1].trim() : '')).slice(0, 140);
+    let image = meta('og:image') || meta('twitter:image');
+    if (image) { try { image = new URL(image, url).href; } catch { image = ''; } }
+    const preview = {
+      url,
+      title,
+      description: decodeHtmlEntities(meta('og:description') || meta('description')).slice(0, 220),
+      image: image || '',
+    };
+    if (!preview.title && !preview.image && !preview.description) return null;
+    unfurlCache.set(url, preview);
+    if (unfurlCache.size > 400) unfurlCache.delete(unfurlCache.keys().next().value);
+    return preview;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function unfurlMessage(message, emitUpdate) {
+  const url = firstUrl(message.text);
+  if (!url) return;
+  fetchLinkPreview(url).then((preview) => {
+    if (!preview || message.deleted) return;
+    message.linkPreview = preview;
+    emitUpdate();
+  }).catch(() => {});
+}
+
 function quoteOf(target) {
   if (!target || target.deleted) return null;
   const kind = target.attachment && target.attachment.kind === 'voice' ? 'voice' : target.attachment ? 'file' : 'text';
@@ -352,6 +435,7 @@ function createRoom(slug) {
       { id: 'general-chat', name: 'general-chat' },
       { id: 'announcements', name: 'announcements' },
       { id: 'design-ideas', name: 'design-ideas' },
+      { id: 'posts', name: 'posts' },
     ],
     voiceChannels: [
       { id: 'main-lounge', name: 'Main Lounge' },
@@ -362,6 +446,7 @@ function createRoom(slug) {
       'general-chat': [],
       announcements: [],
       'design-ideas': [],
+      posts: [],
     },
     typingByChannel: {},
     dms: {},
@@ -706,7 +791,8 @@ io.on('connection', (socket) => {
     delete room.typingByChannel[channel.id]?.[socket.id];
     emitTyping(room, channel.id);
     const target = replyToId ? (room.messagesByChannel[channel.id] || []).find((m) => m.id === replyToId) : null;
-    addMessage(room, channel.id, authorSnapshot(member), finalText, clean, false, { replyTo: quoteOf(target) });
+    const created = addMessage(room, channel.id, authorSnapshot(member), finalText, clean, false, { replyTo: quoteOf(target) });
+    if (created) unfurlMessage(created, () => io.to(room.slug).emit('messageUpdated', { channelId: created.channelId, message: created }));
   });
 
   socket.on('sendDm', ({ toUserId, text, attachment, replyToId } = {}) => {
@@ -720,7 +806,11 @@ io.on('connection', (socket) => {
     if (!finalText && !clean) return;
     const convo = getDm(room, member.id, peer.id);
     const target = replyToId ? convo.messages.find((m) => m.id === replyToId) : null;
-    addDmMessage(room, member.id, peer.id, authorSnapshot(member), finalText, clean, { replyTo: quoteOf(target) });
+    const created = addDmMessage(room, member.id, peer.id, authorSnapshot(member), finalText, clean, { replyTo: quoteOf(target) });
+    if (created) unfurlMessage(created, () => {
+      io.to(convo.userA).emit('dmUpdated', { withUserId: convo.userB, message: created });
+      io.to(convo.userB).emit('dmUpdated', { withUserId: convo.userA, message: created });
+    });
   });
 
   socket.on('dmHistory', ({ withUserId } = {}, callback) => {
@@ -794,6 +884,38 @@ io.on('connection', (socket) => {
       addMessage(room, targetChannel.id, authorSnapshot(member), source.text || '', attachmentCopy, false, extra);
     }
     socket.emit('messageForwarded', { ok: true });
+  });
+
+  socket.on('repostMessage', ({ scope, channelId, withUserId, messageId } = {}) => {
+    const room = rooms.get(socket.data.roomSlug || '');
+    if (!room) return;
+    const member = getMember(room, socket.id);
+    if (!member || !messageId) return;
+    if (!room.textChannels.some((c) => c.id === 'posts')) return;
+    let source = null;
+    let sourceChannelName = 'DM';
+    if (scope === 'dm') {
+      const peer = getMember(room, String(withUserId || ''));
+      if (!peer) return;
+      source = getDm(room, member.id, peer.id).messages.find((m) => m.id === messageId);
+    } else {
+      source = (room.messagesByChannel[channelId] || []).find((m) => m.id === messageId);
+      sourceChannelName = (room.textChannels.find((c) => c.id === channelId) || {}).name || 'chat';
+    }
+    if (!source || source.deleted || source.callMeta) return;
+    const attribution = source.repostedFrom || { authorName: source.authorName, channelName: sourceChannelName };
+    const attachmentCopy = source.attachment ? JSON.parse(JSON.stringify(source.attachment)) : null;
+    const created = addMessage(room, 'posts', authorSnapshot(member), source.text || '', attachmentCopy, false, { repostedFrom: attribution });
+    if (created && firstUrl(created.text)) {
+      // reuse the source preview when we already unfurled it
+      if (source.linkPreview) {
+        created.linkPreview = source.linkPreview;
+        io.to(room.slug).emit('messageUpdated', { channelId: 'posts', message: created });
+      } else {
+        unfurlMessage(created, () => io.to(room.slug).emit('messageUpdated', { channelId: 'posts', message: created }));
+      }
+    }
+    socket.emit('messageReposted', { ok: true });
   });
 
   socket.on('pushSubscribe', ({ subscription } = {}) => {

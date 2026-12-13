@@ -2,13 +2,14 @@
   "name": "neptalks",
   "version": "1.0.0",
   "private": true,
-  "description": "NEPTALKS — virtual text, voice, camera and screen-share rooms.",
+  "description": "NEPTALKS \u2014 virtual text, voice, camera and screen-share rooms.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "node test-simulation.js",
     "test:google": "node test-google-auth.js",
-    "test:call-chat": "node test-call-chat.js"
+    "test:call-chat": "node test-call-chat.js",
+    "test:repost-link": "node test-repost-link.js"
   },
   "dependencies": {
     "express": "^4.19.2",

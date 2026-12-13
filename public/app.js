@@ -93,7 +93,7 @@ let forwardContext = null;
 const voiceAudio = new Audio();
 voiceAudio.dataset.msgId = '';
 const dmCall = {
-  pc: null, localStream: null, remoteStream: null, peerId: null, kind: 'voice',
+  pc: null, localStream: null, remoteStream: null, remoteAudioEl: null, peerId: null, kind: 'voice',
   phase: 'idle', // idle | outgoing | incoming | connecting | connected
   muted: false, connectedAt: null, timerInt: null, wakeLock: null,
   pendingCandidates: [], incomingFrom: null, incomingKind: 'voice', incomingCaller: null,
@@ -821,7 +821,7 @@ function renderChatHeader() {
 function messageSignature(messages) {
   return messages.map((m) => {
     const reactions = Object.entries(m.reactions || {}).map(([emoji, users]) => `${emoji}:${users.length}`).join(',');
-    return `${m.id}|${m.ts}|${m.text}|${m.deleted ? 'DEL' : ''}${m.unsent ? 'UNSENT' : ''}|${m.replyTo ? m.replyTo.messageId : ''}|${m.forwardedFrom || ''}|${m.callMeta ? m.callMeta.status : ''}|${m.attachment ? m.attachment.name : ''}|${m.attachment && m.attachment.peaks ? m.attachment.peaks.length : ''}|${reactions}`;
+    return `${m.id}|${m.ts}|${m.text}|${m.deleted ? 'DEL' : ''}${m.unsent ? 'UNSENT' : ''}|${m.replyTo ? m.replyTo.messageId : ''}|${m.forwardedFrom || ''}|${m.repostedFrom ? m.repostedFrom.authorName : ''}|${m.linkPreview ? m.linkPreview.url : ''}|${m.callMeta ? m.callMeta.status : ''}|${m.attachment ? m.attachment.name : ''}|${m.attachment && m.attachment.peaks ? m.attachment.peaks.length : ''}|${reactions}`;
   }).join(';;');
 }
 function linkifyText(text) {
@@ -891,7 +891,7 @@ function renderMessages(force = false) {
   }
   messages.forEach((message) => {
     const row = document.createElement('div');
-    row.className = `message-row${message.authorId === 'system' ? ' system-message' : ''}`;
+    row.className = `message-row${message.authorId === 'system' ? ' system-message' : ''}${message.channelId === 'posts' ? ' post-card' : ''}`;
     row.dataset.msgRow = message.id;
     const swipeHint = document.createElement('span');
     swipeHint.className = 'msg-swipe-hint';
@@ -967,6 +967,12 @@ function renderMessages(force = false) {
       fwd.textContent = `↪ Forwarded from ${message.forwardedFrom}`;
       body.appendChild(fwd);
     }
+    if (message.repostedFrom) {
+      const rep = document.createElement('div');
+      rep.className = 'forwarded-label';
+      rep.textContent = `🔁 Reposted from ${message.repostedFrom.authorName} in #${message.repostedFrom.channelName}`;
+      body.appendChild(rep);
+    }
     if (message.replyTo) {
       body.appendChild(makeQuoteElement(message.replyTo));
     }
@@ -976,6 +982,7 @@ function renderMessages(force = false) {
     body.appendChild(textEl);
     if (message.attachment && message.attachment.kind === 'voice') body.appendChild(makeVoiceElement(message));
     else if (message.attachment) body.appendChild(makeAttachmentElement(message));
+    if (message.linkPreview) body.appendChild(makeLinkPreviewElement(message.linkPreview));
 
     const reactionsRow = document.createElement('div');
     reactionsRow.className = 'reactions-row';
@@ -1146,6 +1153,10 @@ $('msgMenu').addEventListener('click', (event) => {
   closeMsgMenu();
   if (action === 'reply') setReplyDraft(ctx, message);
   else if (action === 'forward') openForwardModal(message, ctx);
+  else if (action === 'repost') {
+    if (ctx.scope === 'dm') socket.emit('repostMessage', { scope: 'dm', withUserId: ctx.peerId, messageId: message.id });
+    else socket.emit('repostMessage', { scope: 'channel', channelId: ctx.channelId, messageId: message.id });
+  }
   else if (action === 'delete') {
     if (ctx.scope === 'dm') socket.emit('deleteMessage', { scope: 'dm', withUserId: ctx.peerId, messageId: message.id });
     else socket.emit('deleteMessage', { scope: 'channel', channelId: ctx.channelId, messageId: message.id });
@@ -1200,6 +1211,7 @@ function doForward(target) {
 }
 $('closeForwardBtn').addEventListener('click', closeForwardModal);
 socket.on('messageForwarded', () => showToast('Message forwarded.'));
+socket.on('messageReposted', () => showToast('Reposted to #posts.'));
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') { closeMsgMenu(); closeForwardModal(); }
 });
@@ -1277,6 +1289,41 @@ function toggleVoiceMessage(message) {
   voiceAudio.src = message.attachment.dataUrl;
   voiceAudio.dataset.msgId = message.id;
   voiceAudio.play().catch(() => showToast('Could not play this voice message.', true));
+}
+function makeLinkPreviewElement(preview) {
+  const card = document.createElement('a');
+  card.className = 'link-preview';
+  card.href = preview.url;
+  card.target = '_blank';
+  card.rel = 'noopener noreferrer';
+  if (preview.image) {
+    const img = document.createElement('img');
+    img.className = 'lp-image';
+    img.src = preview.image;
+    img.alt = '';
+    img.loading = 'lazy';
+    card.appendChild(img);
+  }
+  const body = document.createElement('span');
+  body.className = 'lp-body';
+  const title = document.createElement('span');
+  title.className = 'lp-title';
+  title.textContent = preview.title || preview.url;
+  body.appendChild(title);
+  if (preview.description) {
+    const desc = document.createElement('span');
+    desc.className = 'lp-desc';
+    desc.textContent = preview.description;
+    body.appendChild(desc);
+  }
+  let host = '';
+  try { host = new URL(preview.url).hostname.replace(/^www\./, ''); } catch {}
+  const domain = document.createElement('span');
+  domain.className = 'lp-domain';
+  domain.textContent = host;
+  body.appendChild(domain);
+  card.appendChild(body);
+  return card;
 }
 function makeVoiceElement(message) {
   const att = message.attachment;
@@ -1484,6 +1531,12 @@ function makeDmMessageNode(message) {
       fwd.textContent = `↪ Forwarded from ${message.forwardedFrom}`;
       body.appendChild(fwd);
     }
+    if (message.repostedFrom) {
+      const rep = document.createElement('div');
+      rep.className = 'forwarded-label';
+      rep.textContent = `🔁 Reposted from ${message.repostedFrom.authorName} in #${message.repostedFrom.channelName}`;
+      body.appendChild(rep);
+    }
     if (message.replyTo) body.appendChild(makeQuoteElement(message.replyTo));
     if (message.text) {
       const textEl = document.createElement('div');
@@ -1493,6 +1546,7 @@ function makeDmMessageNode(message) {
     }
     if (message.attachment && message.attachment.kind === 'voice') body.appendChild(makeVoiceElement(message));
     else if (message.attachment) body.appendChild(makeAttachmentElement(message));
+    if (message.linkPreview) body.appendChild(makeLinkPreviewElement(message.linkPreview));
     attachMessageSwipe(row, wrap, message, ctx);
   }
   wrap.appendChild(body);
@@ -2350,6 +2404,19 @@ function attachRemoteTrack(track, stream) {
   else if (!dmCall.remoteStream.getTracks().includes(track)) dmCall.remoteStream.addTrack(track);
   $('dmRemoteVideo').srcObject = dmCall.remoteStream;
   $('dmPipVideo').srcObject = dmCall.remoteStream;
+  // Dedicated audio element so voice is heard even when the call screen is
+  // minimized/hidden (video elements alone get paused by some browsers).
+  if (!dmCall.remoteAudioEl) {
+    const audio = document.createElement('audio');
+    audio.autoplay = true;
+    audio.dataset.dmRemote = '1';
+    $('remoteAudioBox').appendChild(audio);
+    dmCall.remoteAudioEl = audio;
+    applySpeaker(audio);
+  }
+  if (dmCall.remoteAudioEl.srcObject !== dmCall.remoteStream) dmCall.remoteAudioEl.srcObject = dmCall.remoteStream;
+  dmCall.remoteAudioEl.play().catch(() => {});
+  [$('dmRemoteVideo'), $('dmPipVideo')].forEach((v) => { if (v) v.play().catch(() => {}); });
   const hasVideo = dmCall.remoteStream.getVideoTracks().length > 0;
   $('dmCallAvatarWrap').classList.toggle('hidden', hasVideo);
   $('dmPipAvatar').style.display = hasVideo ? 'none' : 'grid';
@@ -2457,6 +2524,10 @@ function cleanupDmCall() {
   if (dmCall.localStream) dmCall.localStream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
   dmCall.localStream = null;
   dmCall.remoteStream = null;
+  if (dmCall.remoteAudioEl) {
+    try { dmCall.remoteAudioEl.pause(); dmCall.remoteAudioEl.srcObject = null; dmCall.remoteAudioEl.remove(); } catch {}
+    dmCall.remoteAudioEl = null;
+  }
   $('dmRemoteVideo').srcObject = null;
   $('dmLocalVideo').srcObject = null;
   $('dmPipVideo').srcObject = null;
